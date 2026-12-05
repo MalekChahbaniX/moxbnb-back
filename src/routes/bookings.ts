@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { bookingController } from '../controllers/bookingController';
-import { authMiddleware } from '../middleware/auth';
+import { authMiddleware, roleMiddleware } from '../middleware/auth';
 import { validateRequest } from '../middleware/validation';
 import { createBookingSchema } from '../utils/validationSchemas';
 
@@ -11,7 +11,8 @@ router.use(authMiddleware);
 
 // Routes
 router.get('/', bookingController.getBookings);
-router.post('/', validateRequest(createBookingSchema), bookingController.createBooking);
+// Hosts and providers publish offers; only clients (and admins) can book them.
+router.post('/', roleMiddleware(['CLIENT', 'GUEST', 'ADMIN']), validateRequest(createBookingSchema), bookingController.createBooking);
 router.get('/:id', bookingController.getBookingById);
 router.put('/:id', bookingController.updateBooking);
 router.patch('/:id/cancel', bookingController.cancelBooking);

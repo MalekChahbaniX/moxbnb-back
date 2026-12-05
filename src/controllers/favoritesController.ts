@@ -136,10 +136,12 @@ export const addToFavorites = async (req: AuthenticatedRequest, res: Response): 
 
     user.favorites.push(favorite);
     await user.save();
+    // Return the stored sub-document so clients get its _id (needed to remove it).
+    const savedFavorite = user.favorites[user.favorites.length - 1];
 
     res.status(201).json({
       success: true,
-      data: { favorite }
+      data: { favorite: savedFavorite }
     } as ApiResponse);
   } catch (error: any) {
     res.status(500).json({
