@@ -16,6 +16,7 @@ router.post('/', roleMiddleware(['CLIENT', 'GUEST', 'ADMIN']), validateRequest(c
 router.get('/:id', bookingController.getBookingById);
 router.put('/:id', bookingController.updateBooking);
 router.patch('/:id/cancel', bookingController.cancelBooking);
-router.patch('/:id/confirm', bookingController.confirmBooking);
+// Confirmation is done by the host/provider (provider routes) or an admin, never by the client.
+router.patch('/:id/confirm', roleMiddleware(['ADMIN']), bookingController.confirmBooking);
 
 export default router;

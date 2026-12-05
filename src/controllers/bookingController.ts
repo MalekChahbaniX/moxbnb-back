@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import { Booking } from '../models';
 import { ApiResponse } from '../types';
-import { calculatePromotionQuote, findRedeemablePromoCode, redeemPromoCode, undoPromoCodeRedemption } from '../utils/promotionPricing';
+import { calculatePromotionQuote, findRedeemablePromoCode, redeemPromoCode, releasePromoCodeForBooking, undoPromoCodeRedemption } from '../utils/promotionPricing';
 
 export const getBookings = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -72,11 +72,16 @@ export const createBooking = async (req: Request, res: Response): Promise<void> 
 
     if (req.body.promoCode) {
       const promoCode = await findRedeemablePromoCode(String(req.body.promoCode), userId);
-      normalizedPromoCode = promoCode.code;
-      promoCodeId = promoCode._id;
-      discountAmount = Math.round(quote.originalPrice * (promoCode.percent / 100) * 100) / 100;
-      totalPrice = Math.max(0, quote.originalPrice - discountAmount);
-      promotionSource = 'COUPON';
+      const couponDiscount = Math.round(quote.originalPrice * (promoCode.percent / 100) * 100) / 100;
+      // Coupon and offer promotion are not cumulative: the client always gets
+      // the best of the two, and the coupon is only consumed when it is used.
+      if (couponDiscount > quote.offerDiscount) {
+        normalizedPromoCode = promoCode.code;
+        promoCodeId = promoCode._id;
+        discountAmount = couponDiscount;
+        totalPrice = Math.max(0, quote.originalPrice - discountAmount);
+        promotionSource = 'COUPON';
+      }
     }
 
     if (normalizedPromoCode) {
@@ -89,8 +94,16 @@ export const createBooking = async (req: Request, res: Response): Promise<void> 
       claimedUserId = userId;
     }
 
+    // Only take booking details from the client: prices, discounts and
+    // payment/booking statuses are always computed by the server.
     const bookingData = {
-      ...req.body,
+      type,
+      [itemKey]: req.body[itemKey],
+      checkIn: req.body.checkIn,
+      checkOut: req.body.checkOut,
+      guests: req.body.guests,
+      specialRequests: req.body.specialRequests,
+      paymentProvider: req.body.paymentProvider,
       totalPrice,
       basePrice: quote.originalPrice,
       discountAmount,
@@ -166,9 +179,16 @@ export const updateBooking = async (req: Request, res: Response): Promise<void> 
     const { id } = req.params;
     const userId = (req as any).user.id;
 
+    // Clients may only edit their special requests. Dates, prices, promo
+    // codes and statuses go through dedicated flows (cancel, payment...).
+    const update: Record<string, unknown> = {};
+    if (typeof req.body?.specialRequests === 'string') {
+      update.specialRequests = req.body.specialRequests.slice(0, 1000);
+    }
+
     const booking = await Booking.findOneAndUpdate(
       { _id: id, userId },
-      req.body,
+      { $set: update },
       { new: true, runValidators: true }
     )
       .populate('listingId')
@@ -202,7 +222,7 @@ export const cancelBooking = async (req: Request, res: Response): Promise<void> 
     const userId = (req as any).user.id;
 
     const booking = await Booking.findOneAndUpdate(
-      { _id: id, userId },
+      { _id: id, userId, status: { $nin: ['CANCELLED', 'COMPLETED', 'REFUNDED'] } },
       { status: 'CANCELLED' },
       { new: true }
     );
@@ -210,9 +230,14 @@ export const cancelBooking = async (req: Request, res: Response): Promise<void> 
     if (!booking) {
       res.status(404).json({
         success: false,
-        error: 'Booking not found or access denied'
+        error: 'Booking not found, already closed or access denied'
       } as ApiResponse);
       return;
+    }
+
+    // An unpaid booking that is cancelled gives its promo code back to the client.
+    if (booking.promoCode && booking.paymentStatus !== 'COMPLETED') {
+      await releasePromoCodeForBooking(booking.promoCode, userId);
     }
 
     res.status(200).json({

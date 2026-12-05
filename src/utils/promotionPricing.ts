@@ -115,3 +115,10 @@ export async function undoPromoCodeRedemption(codeId: mongoose.Types.ObjectId, u
     },
   );
 }
+
+export async function releasePromoCodeForBooking(code: string, userId: string) {
+  const promoCode = await PromoCode.findOne({ code: code.trim().toUpperCase() }).select('_id');
+  if (promoCode) {
+    await undoPromoCodeRedemption(promoCode._id as mongoose.Types.ObjectId, userId);
+  }
+}

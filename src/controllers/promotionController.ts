@@ -229,7 +229,8 @@ export const promotionController = {
       const percent = Number(set.percent ?? current.percent);
       const startsAt = new Date(String(set.startsAt ?? current.startsAt));
       const endsAt = new Date(String(set.endsAt ?? current.endsAt));
-      const maxRedemptions = unset.maxRedemptions ? undefined : Number(set.maxRedemptions ?? current.maxRedemptions);
+      const rawMax = unset.maxRedemptions ? undefined : (set.maxRedemptions ?? current.maxRedemptions);
+      const maxRedemptions = rawMax == null ? undefined : Number(rawMax);
       if (!Number.isInteger(percent) || percent < 1 || percent > 90 ||
         !Number.isFinite(startsAt.getTime()) || !Number.isFinite(endsAt.getTime()) || startsAt >= endsAt) {
         res.status(400).json({ success: false, error: 'Promo code requires a discount from 1 to 90 and a valid date range' });
@@ -284,6 +285,14 @@ export const promotionController = {
       });
       const code = await findRedeemablePromoCode(req.body.code, userId);
       const discountAmount = Math.round(quote.originalPrice * (code.percent / 100) * 100) / 100;
+      if (discountAmount <= quote.offerDiscount) {
+        res.status(400).json({
+          success: false,
+          code: 'OFFER_PROMOTION_BETTER',
+          error: 'The current offer promotion is already better than this promo code',
+        });
+        return;
+      }
       res.json({
         success: true,
         data: {
