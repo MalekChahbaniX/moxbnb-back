@@ -82,7 +82,7 @@ npm start
 
 ### URLs
 - **Développement** : `http://localhost:3000`
-- **Production** : `https://api.moxbnb.tn`
+- **Production** : `https://api.moxbnb.com`
 
 ### Authentification 🔐
 ```bash
