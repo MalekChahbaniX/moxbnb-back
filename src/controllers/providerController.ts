@@ -15,7 +15,8 @@ function buildReviewScopeQuery(listings: { _id: unknown }[], experiences: { _id:
   if (listings.length) or.push({ listingId: { $in: listings.map((l) => l._id) } });
   if (experiences.length) or.push({ experienceId: { $in: experiences.map((e) => e._id) } });
   if (services.length) or.push({ serviceId: { $in: services.map((s) => s._id) } });
-  return or.length ? { $or: or } : { _id: { $exists: false } };
+  // Reviews hidden by moderation do not count for pros either.
+  return or.length ? { $or: or, hidden: { $ne: true } } : { _id: { $exists: false } };
 }
 
 function nightsOverlappingMonth(checkIn: Date, checkOut: Date | undefined, monthStart: Date, monthEnd: Date): number {
@@ -98,7 +99,7 @@ export const getProviderDashboard = async (req: Request, res: Response): Promise
         : [],
       listingIds.length
         ? Review.aggregate([
-            { $match: { listingId: { $in: listingIds } } },
+            { $match: { listingId: { $in: listingIds }, hidden: { $ne: true } } },
             { $group: { _id: '$listingId', avgRating: { $avg: '$rating' } } }
           ])
         : []

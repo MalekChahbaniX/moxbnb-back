@@ -7,7 +7,7 @@ const withListingReviewStats = async (listings: any[]): Promise<any[]> => {
   if (!listings.length) return [];
 
   const stats = await Review.aggregate([
-    { $match: { listingId: { $in: listings.map((listing) => listing._id) } } },
+    { $match: { listingId: { $in: listings.map((listing) => listing._id) }, hidden: { $ne: true } } },
     { $group: { _id: '$listingId', rating: { $avg: '$rating' }, reviews: { $sum: 1 } } }
   ]);
   const statsById = new Map(
@@ -241,7 +241,7 @@ export const getMyListings = async (req: Request, res: Response): Promise<void> 
         : Promise.resolve([] as { _id: unknown; bookings: number; revenue: number }[]),
       ids.length
         ? Review.aggregate([
-            { $match: { listingId: { $in: ids } } },
+            { $match: { listingId: { $in: ids }, hidden: { $ne: true } } },
             { $group: { _id: '$listingId', avgRating: { $avg: '$rating' }, reviews: { $sum: 1 } } }
           ])
         : Promise.resolve([] as { _id: unknown; avgRating: number; reviews: number }[])
@@ -304,7 +304,7 @@ export const getListingById = async (req: Request, res: Response): Promise<void>
     }
 
     // Get reviews for this listing
-    const reviews = await Review.find({ listingId: id })
+    const reviews = await Review.find({ listingId: id, hidden: { $ne: true } })
       .populate('userId', 'firstName lastName avatar')
       .sort({ createdAt: -1 })
       .exec();

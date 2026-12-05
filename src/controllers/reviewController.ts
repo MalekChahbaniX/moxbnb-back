@@ -7,12 +7,37 @@ import { Service } from '../models/Service';
 import { Booking } from '../models/Booking';
 
 export const reviewController = {
+  // Report a review (any logged-in user except its author). Admins decide.
+  reportReview: async (req: Request, res: Response) => {
+    try {
+      const userId = (req as any).user?.id;
+      const reason = String(req.body?.reason || '').trim().slice(0, 500);
+      const review = await Review.findById(req.params.id);
+      if (!review || review.hidden) {
+        return res.status(404).json({ success: false, error: 'Review not found' });
+      }
+      if (String(review.userId) === String(userId)) {
+        return res.status(400).json({ success: false, error: 'You cannot report your own review' });
+      }
+      if ((review.reports || []).some((r: any) => String(r.userId) === String(userId))) {
+        return res.status(200).json({ success: true, data: { alreadyReported: true } });
+      }
+      await Review.updateOne(
+        { _id: review._id },
+        { $push: { reports: { userId, reason, createdAt: new Date() } }, $set: { flagged: true }, $unset: { moderationStatus: 1 } },
+      );
+      res.json({ success: true, data: { reported: true } });
+    } catch (error: any) {
+      res.status(500).json({ success: false, error: error.message || 'Server error reporting review' });
+    }
+  },
+
   // Get all reviews (optionally filtered by listing/experience/service)
   getReviews: async (req: Request, res: Response) => {
     try {
       const { listingId, experienceId, serviceId } = req.query;
       
-      const filter: any = {};
+      const filter: any = { hidden: { $ne: true } };
       if (listingId) filter.listingId = listingId;
       if (experienceId) filter.experienceId = experienceId;
       if (serviceId) filter.serviceId = serviceId;

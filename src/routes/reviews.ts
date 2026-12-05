@@ -16,5 +16,6 @@ router.post('/', validateRequest(createReviewSchema), reviewController.createRev
 router.put('/:id', validateRequest(updateReviewSchema), reviewController.updateReview);
 router.delete('/:id', reviewController.deleteReview);
 router.get('/user/my-reviews', reviewController.getUserReviews);
+router.post('/:id/report', reviewController.reportReview);
 
 export default router;

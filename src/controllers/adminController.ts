@@ -258,63 +258,83 @@ export const updateUserRole = async (req: Request, res: Response) => {
 };
 
 // ==================== REVIEWS ====================
+// Users report reviews (POST /api/reviews/:id/report). The admin keeps them
+// (approve) or hides them from every public page and rating (reject).
+
+function toAdminReview(review: any) {
+  const item = review.listingId || review.experienceId || review.serviceId || {};
+  const reports = review.reports || [];
+  return {
+    id: String(review._id),
+    _id: String(review._id),
+    rating: review.rating,
+    reviewText: review.comment || '',
+    reviewerName: fullName(review.userId) || 'Client',
+    reviewerEmail: review.userId?.email || '',
+    itemTitle: item.title || '',
+    itemType: review.listingId ? 'listing' : review.experienceId ? 'experience' : 'service',
+    createdAt: review.createdAt,
+    isFlagged: !!review.flagged,
+    flagCount: reports.length,
+    flagReason: reports.map((r: any) => r.reason).filter(Boolean).join(' · '),
+    status: review.flagged ? 'pending' : review.moderationStatus === 'REJECTED' ? 'rejected' : 'approved',
+  };
+}
 
 export const getFlaggedReviews = async (req: Request, res: Response) => {
   try {
-    const { page = 1, limit = 10 } = req.query;
-    const skip = (Number(page) - 1) * Number(limit);
-
-    const reviews = await Review.find({ flagged: true })
-      .populate('reviewer', 'name email')
-      .populate('listing', 'title')
-      .sort('-createdAt')
-      .skip(skip)
-      .limit(Number(limit))
-      .lean();
-
-    const total = await Review.countDocuments({ flagged: true });
-
+    const { page, limit, skip } = pageParams(req);
+    const status = String(req.query.status || 'pending').toLowerCase();
+    const filter: any = status === 'all'
+      ? { $or: [{ flagged: true }, { moderationStatus: { $exists: true } }] }
+      : status === 'approved'
+        ? { moderationStatus: 'APPROVED' }
+        : status === 'rejected'
+          ? { moderationStatus: 'REJECTED' }
+          : { flagged: true };
+    const [reviews, total] = await Promise.all([
+      Review.find(filter)
+        .populate('userId', 'firstName lastName email')
+        .populate('listingId', 'title')
+        .populate('experienceId', 'title')
+        .populate('serviceId', 'title')
+        .sort('-updatedAt')
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      Review.countDocuments(filter),
+    ]);
     res.json({
       success: true,
-      data: reviews,
-      pagination: {
-        total,
-        page: Number(page),
-        limit: Number(limit)
-      }
+      data: reviews.map(toAdminReview),
+      pagination: { total, page, limit, pages: Math.ceil(total / limit) },
     });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
   }
 };
 
-export const approveReview = async (req: Request, res: Response) => {
+const moderateReview = (decision: 'APPROVED' | 'REJECTED') => async (req: Request, res: Response) => {
   try {
     const review = await Review.findByIdAndUpdate(
       req.params.id,
-      { flagged: false, moderationStatus: 'approved' },
+      { $set: { flagged: false, moderationStatus: decision, hidden: decision === 'REJECTED' } },
       { new: true }
-    );
+    )
+      .populate('userId', 'firstName lastName email')
+      .populate('listingId', 'title')
+      .populate('experienceId', 'title')
+      .populate('serviceId', 'title')
+      .lean();
     if (!review) return res.status(404).json({ success: false, message: 'Review not found' });
-    res.json({ success: true, data: review, message: 'Review approved' });
+    res.json({ success: true, data: toAdminReview(review), message: decision === 'APPROVED' ? 'Review kept' : 'Review hidden' });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
   }
 };
 
-export const rejectReview = async (req: Request, res: Response) => {
-  try {
-    const review = await Review.findByIdAndUpdate(
-      req.params.id,
-      { flagged: false, moderationStatus: 'rejected' },
-      { new: true }
-    );
-    if (!review) return res.status(404).json({ success: false, message: 'Review not found' });
-    res.json({ success: true, data: review, message: 'Review rejected' });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
+export const approveReview = moderateReview('APPROVED');
+export const rejectReview = moderateReview('REJECTED');
 
 // ==================== STATISTICS ====================
 // Revenue = bookings that were actually paid.
