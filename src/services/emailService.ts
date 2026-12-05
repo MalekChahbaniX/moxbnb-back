@@ -79,7 +79,7 @@ class EmailService {
   }
 
   async sendPasswordResetEmail(email: string, resetToken: string): Promise<void> {
-    const resetUrl = `${process.env.FRONTEND_URL}/reset-password?token=${resetToken}`;
+    const resetUrl = `${config.frontend.url}/reset-password?token=${encodeURIComponent(resetToken)}`;
     
     const html = `
       <h1>Réinitialisation du mot de passe</h1>

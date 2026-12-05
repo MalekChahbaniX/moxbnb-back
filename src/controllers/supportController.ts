@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { getPlatformSettings } from '../utils/platformSettings';
 import { ApiResponse } from '../types';
 import { AuthenticatedRequest } from '../middleware/auth';
 import { SupportTicket } from '../models';
@@ -261,12 +262,13 @@ export const updateTicket = async (req: AuthenticatedRequest, res: Response): Pr
 // Get contact information
 export const getContactInfo = async (req: Request, res: Response): Promise<void> => {
   try {
+    const { general } = await getPlatformSettings();
     const contactInfo = {
-      phone: '+216 28 653 396',
-      email: 'support@moxbnb.com',
-      whatsapp: '+216 28 653 396',
+      phone: general.supportPhone,
+      email: general.contactEmail,
+      whatsapp: general.whatsapp,
       chat: 'available',
-      workingHours: '24/7'
+      workingHours: general.workingHours
     };
 
     res.status(200).json({

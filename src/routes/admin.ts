@@ -56,4 +56,8 @@ router.get('/statistics/bookings', adminController.getBookingStats);
 // Dashboard data
 router.get('/dashboard', adminController.getAdminDashboard);
 
+// Platform settings
+router.get('/settings', adminController.getSettings);
+router.put('/settings/:category', adminController.updateSettings);
+
 export default router;

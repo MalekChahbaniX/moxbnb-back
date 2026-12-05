@@ -30,6 +30,8 @@ import providerRoutes from './routes/provider';
 import adminRoutes from './routes/admin';
 import transportationRoutes from './routes/transportation';
 import promotionRoutes from './routes/promotions';
+import settingsRoutes from './routes/settings';
+import { maintenanceGuard } from './middleware/maintenance';
 
 const app = express();
 
@@ -94,7 +96,11 @@ const startServer = async () => {
       });
     });
 
+    // Maintenance mode (admin setting): blocks changes for non-admins.
+    app.use('/api', maintenanceGuard);
+
     // API routes
+    app.use('/api/settings', settingsRoutes);
     app.use('/api/auth', authRoutes);
     app.use('/api/users', userRoutes);
     app.use('/api/listings', listingRoutes);

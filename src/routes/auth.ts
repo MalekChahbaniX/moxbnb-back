@@ -12,6 +12,8 @@ router.post('/register', validateRequest(registerSchema), authController.registe
 router.post('/login', validateRequest(loginSchema), authController.login);
 router.post('/google', validateRequest(googleLoginSchema), authController.googleLogin);
 router.post('/refresh-token', validateRequest(refreshTokenSchema), authController.refreshToken);
+router.post('/forgot-password', authController.forgotPassword);
+router.post('/reset-password', authController.resetPassword);
 
 // Protected routes
 router.post('/logout', authMiddleware, authController.logout);

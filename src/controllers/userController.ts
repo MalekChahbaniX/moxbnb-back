@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { getPlatformSettings } from '../utils/platformSettings';
 import { Booking, Review, User } from '../models';
 import { ApiResponse } from '../types';
 import { AuthenticatedRequest } from '../middleware/auth';
@@ -148,6 +149,17 @@ export const changePassword = async (req: AuthenticatedRequest, res: Response): 
       res.status(400).json({
         success: false,
         error: 'Current password is incorrect'
+      } as ApiResponse);
+      return;
+    }
+
+    const { passwordMinLength } = (await getPlatformSettings()).security;
+    if (typeof newPassword !== 'string' || newPassword.length < passwordMinLength) {
+      res.status(400).json({
+        success: false,
+        code: 'PASSWORD_TOO_SHORT',
+        minLength: passwordMinLength,
+        error: `Password must be at least ${passwordMinLength} characters long`
       } as ApiResponse);
       return;
     }

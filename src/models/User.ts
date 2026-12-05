@@ -13,6 +13,8 @@ export interface IUser extends Document {
   isVerified: boolean;
   verificationTokenHash?: string;
   verificationTokenExpires?: Date;
+  resetPasswordTokenHash?: string;
+  resetPasswordExpires?: Date;
   isActive: boolean;
   language: string;
   currency: string;
@@ -124,6 +126,14 @@ const userSchema = new Schema<IUser>({
     select: false
   },
   verificationTokenExpires: {
+    type: Date,
+    select: false
+  },
+  resetPasswordTokenHash: {
+    type: String,
+    select: false
+  },
+  resetPasswordExpires: {
     type: Date,
     select: false
   },

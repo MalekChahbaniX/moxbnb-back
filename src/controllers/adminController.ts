@@ -1,3 +1,5 @@
+import Joi from 'joi';
+import { getPlatformSettings, updatePlatformSettings } from '../utils/platformSettings';
 import { Request, Response } from 'express';
 import { Listing } from '../models/Listing';
 import { Service } from '../models/Service';
@@ -277,6 +279,7 @@ function toAdminReview(review: any) {
     isFlagged: !!review.flagged,
     flagCount: reports.length,
     flagReason: reports.map((r: any) => r.reason).filter(Boolean).join(' · '),
+    rejectionReason: review.moderationReason || '',
     status: review.flagged ? 'pending' : review.moderationStatus === 'REJECTED' ? 'rejected' : 'approved',
   };
 }
@@ -318,7 +321,12 @@ const moderateReview = (decision: 'APPROVED' | 'REJECTED') => async (req: Reques
   try {
     const review = await Review.findByIdAndUpdate(
       req.params.id,
-      { $set: { flagged: false, moderationStatus: decision, hidden: decision === 'REJECTED' } },
+      { $set: {
+        flagged: false,
+        moderationStatus: decision,
+        hidden: decision === 'REJECTED',
+        moderationReason: decision === 'REJECTED' ? String(req.body?.reason || '').slice(0, 500) : '',
+      } },
       { new: true }
     )
       .populate('userId', 'firstName lastName email')
@@ -567,6 +575,49 @@ export const getAdminDashboard = async (req: Request, res: Response) => {
         }))
       }
     });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// ==================== PLATFORM SETTINGS ====================
+const SETTINGS_FIELDS: Record<"general" | "security", Joi.SchemaMap> = {
+  general: {
+    siteName: Joi.string().trim().min(1).max(100),
+    contactEmail: Joi.string().trim().email().max(200),
+    supportPhone: Joi.string().trim().max(50).allow(''),
+    whatsapp: Joi.string().trim().max(50).allow(''),
+    workingHours: Joi.string().trim().max(100).allow(''),
+    allowRegistrations: Joi.boolean(),
+    maintenanceMode: Joi.boolean(),
+    maintenanceMessage: Joi.string().trim().max(500).allow(''),
+  },
+  security: {
+    passwordMinLength: Joi.number().integer().min(6).max(32),
+  },
+};
+
+export const getSettings = async (_req: Request, res: Response) => {
+  try {
+    res.json({ success: true, data: await getPlatformSettings() });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const updateSettings = async (req: Request, res: Response) => {
+  try {
+    const category = req.params.category as keyof typeof SETTINGS_FIELDS;
+    if (!Object.prototype.hasOwnProperty.call(SETTINGS_FIELDS, category)) {
+      return res.status(404).json({ success: false, message: 'Unknown settings category' });
+    }
+    // Unknown fields (left over from older dashboards) are dropped, not refused.
+    const { value, error } = Joi.object(SETTINGS_FIELDS[category])
+      .options({ stripUnknown: true })
+      .validate(req.body || {});
+    if (error) return res.status(400).json({ success: false, message: error.details[0].message });
+    const data = await updatePlatformSettings(category, value, (req as any).user?.id);
+    res.json({ success: true, data, message: 'Settings saved' });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
   }

@@ -10,3 +10,4 @@ export { Notification, INotification } from './Notification';
 export { Transportation, ITransportation } from './Transportation';
 export { SupportTicket, ISupportTicket, ISupportReply } from './SupportTicket';
 export { PromoCode, IPromoCode } from './PromoCode';
+export { PlatformSettings, IPlatformSettings } from './PlatformSettings';

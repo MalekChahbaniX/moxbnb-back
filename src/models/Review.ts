@@ -14,6 +14,7 @@ export interface IReview extends Document {
   reports: Array<{ userId: mongoose.Types.ObjectId; reason: string; createdAt: Date }>;
   hidden: boolean;
   moderationStatus?: 'APPROVED' | 'REJECTED';
+  moderationReason?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -63,7 +64,8 @@ const reviewSchema = new Schema<IReview>({
   }],
   // A rejected review is hidden from every public page and from ratings.
   hidden: { type: Boolean, default: false },
-  moderationStatus: { type: String, enum: ['APPROVED', 'REJECTED'] }
+  moderationStatus: { type: String, enum: ['APPROVED', 'REJECTED'] },
+  moderationReason: { type: String, maxlength: 500 }
 }, {
   timestamps: true
 });

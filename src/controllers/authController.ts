@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { getPlatformSettings } from '../utils/platformSettings';
 import jwt, { SignOptions } from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
@@ -69,6 +70,26 @@ export const register = async (req: Request, res: Response): Promise<void> => {
       city,
       description
     } = req.body;
+
+    const settings = await getPlatformSettings();
+    if (!settings.general.allowRegistrations) {
+      res.status(403).json({
+        success: false,
+        code: 'REGISTRATIONS_CLOSED',
+        error: 'New registrations are temporarily closed'
+      } as ApiResponse);
+      return;
+    }
+    const minLength = settings.security.passwordMinLength;
+    if (typeof password !== 'string' || password.length < minLength) {
+      res.status(400).json({
+        success: false,
+        code: 'PASSWORD_TOO_SHORT',
+        minLength,
+        error: `Password must be at least ${minLength} characters long`
+      } as ApiResponse);
+      return;
+    }
 
     // Check if user already exists
     const existingUser = await User.findOne({ email });
@@ -245,6 +266,15 @@ export const googleLogin = async (req: Request, res: Response): Promise<void> =>
 
     let user = await User.findOne({ $or: [{ googleId: payload.sub }, { email: payload.email.toLowerCase() }] });
     if (!user) {
+      const { general } = await getPlatformSettings();
+      if (!general.allowRegistrations || general.maintenanceMode) {
+        res.status(403).json({
+          success: false,
+          code: 'REGISTRATIONS_CLOSED',
+          error: 'New registrations are temporarily closed'
+        } as ApiResponse);
+        return;
+      }
       user = new User({
         googleId: payload.sub,
         email: payload.email.toLowerCase(),
@@ -414,27 +444,44 @@ export const updateProfile = async (req: Request, res: Response): Promise<void> 
   }
 };
 
-export const forgotPassword = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { email } = req.body;
+const RESET_TTL_MS = 60 * 60 * 1000; // 1 hour, as the email says
+const RESET_RESEND_MS = 2 * 60 * 1000; // at most one email every 2 minutes
 
-    const user = await User.findOne({ email });
-    if (!user) {
-      // Don't reveal if user exists for security
-      res.status(200).json({
-        success: true,
-        message: 'If an account with that email exists, a password reset link has been sent.'
-      } as ApiResponse);
+export const forgotPassword = async (req: Request, res: Response): Promise<void> => {
+  // Same answer whether the account exists or not.
+  const answer = () => res.status(200).json({
+    success: true,
+    message: 'If an account with that email exists, a password reset link has been sent.'
+  } as ApiResponse);
+  try {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    if (!email) {
+      res.status(400).json({ success: false, error: 'Email is required' } as ApiResponse);
       return;
     }
 
-    // TODO: Implement email sending with reset token
-    // For now, just return success message
-    
-    res.status(200).json({
-      success: true,
-      message: 'If an account with that email exists, a password reset link has been sent.'
-    } as ApiResponse);
+    const user = await User.findOne({ email }).select('+resetPasswordExpires');
+    if (!user || !user.isActive) {
+      answer();
+      return;
+    }
+    const issuedAt = user.resetPasswordExpires ? user.resetPasswordExpires.getTime() - RESET_TTL_MS : 0;
+    if (Date.now() - issuedAt < RESET_RESEND_MS) {
+      answer();
+      return;
+    }
+
+    const resetToken = crypto.randomBytes(32).toString('hex');
+    user.resetPasswordTokenHash = crypto.createHash('sha256').update(resetToken).digest('hex');
+    user.resetPasswordExpires = new Date(Date.now() + RESET_TTL_MS);
+    await user.save();
+
+    try {
+      await emailService.sendPasswordResetEmail(user.email, resetToken);
+    } catch (mailError: any) {
+      logger.error(`Password reset email failed for ${user._id}: ${mailError?.message}`);
+    }
+    answer();
   } catch (error: any) {
     res.status(500).json({
       success: false,
@@ -445,11 +492,39 @@ export const forgotPassword = async (req: Request, res: Response): Promise<void>
 
 export const resetPassword = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { token, newPassword } = req.body;
+    const { token, newPassword } = req.body || {};
+    if (!token || typeof token !== 'string') {
+      res.status(400).json({ success: false, code: 'INVALID_TOKEN', error: 'Reset token is required' } as ApiResponse);
+      return;
+    }
+    const { passwordMinLength } = (await getPlatformSettings()).security;
+    if (typeof newPassword !== 'string' || newPassword.length < passwordMinLength) {
+      res.status(400).json({
+        success: false,
+        code: 'PASSWORD_TOO_SHORT',
+        minLength: passwordMinLength,
+        error: `Password must be at least ${passwordMinLength} characters long`
+      } as ApiResponse);
+      return;
+    }
 
-    // TODO: Implement password reset with token validation
-    // For now, just return success message
-    
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const user = await User.findOne({
+      resetPasswordTokenHash: tokenHash,
+      resetPasswordExpires: { $gt: new Date() },
+    }).select('+password +resetPasswordTokenHash +resetPasswordExpires');
+    if (!user || !user.isActive) {
+      res.status(400).json({ success: false, code: 'INVALID_TOKEN', error: 'This reset link is invalid or has expired' } as ApiResponse);
+      return;
+    }
+
+    user.password = newPassword;
+    user.resetPasswordTokenHash = undefined;
+    user.resetPasswordExpires = undefined;
+    // The link came from the user's mailbox: the address is proven.
+    if (!user.isVerified) user.isVerified = true;
+    await user.save();
+
     res.status(200).json({
       success: true,
       message: 'Password has been reset successfully'
