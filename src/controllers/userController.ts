@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { User } from '../models';
+import { Booking, Review, User } from '../models';
 import { ApiResponse } from '../types';
 import { AuthenticatedRequest } from '../middleware/auth';
 
@@ -60,7 +60,12 @@ export const getUserById = async (req: Request, res: Response): Promise<void> =>
       return;
     }
 
-    const user = await User.findById(id).select('-password').exec();
+    // Public profile only: this route is reachable without authentication, so
+    // contact details and personal data (email, phone, birth date, settings,
+    // favorites...) must never be returned here.
+    const user = await User.findById(id)
+      .select('firstName lastName avatar role isVerified isActive bio companyName specialization experience serviceTypes city description createdAt')
+      .exec();
 
     if (!user || !user.isActive) {
       res.status(404).json({
@@ -265,12 +270,7 @@ export const deleteAccount = async (req: AuthenticatedRequest, res: Response): P
 export const exportData = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const userId = req.user?.id;
-    const user = await User.findById(userId)
-      .select('-password')
-      .populate('bookings')
-      .populate('reviews')
-      .populate('favorites')
-      .exec();
+    const user = await User.findById(userId).select('-password').lean();
 
     if (!user) {
       res.status(404).json({
@@ -280,9 +280,15 @@ export const exportData = async (req: AuthenticatedRequest, res: Response): Prom
       return;
     }
 
+    // Bookings and reviews are stored in their own collections (not on the user).
+    const [bookings, reviews] = await Promise.all([
+      Booking.find({ userId }).sort({ createdAt: -1 }).lean(),
+      Review.find({ userId }).sort({ createdAt: -1 }).lean(),
+    ]);
+
     res.status(200).json({
       success: true,
-      data: { user }
+      data: { user, bookings, reviews, exportedAt: new Date().toISOString() }
     } as ApiResponse);
   } catch (error: any) {
     res.status(500).json({

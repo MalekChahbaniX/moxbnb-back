@@ -19,6 +19,7 @@ export interface IService extends Document {
   longitude?: number;
   images: string[];
   status: 'DRAFT' | 'PUBLISHED' | 'UNAVAILABLE' | 'ARCHIVED';
+  rejectionReason?: string;
   isFeatured: boolean;
   providerId: mongoose.Types.ObjectId;
   createdAt: Date;
@@ -94,6 +95,11 @@ const serviceSchema = new Schema<IService>({
     type: String,
     required: true
   }],
+  rejectionReason: {
+    type: String,
+    trim: true,
+    maxlength: 500
+  },
   status: {
     type: String,
     enum: ['DRAFT', 'PUBLISHED', 'UNAVAILABLE', 'ARCHIVED'],

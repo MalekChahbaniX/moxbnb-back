@@ -23,6 +23,7 @@ export interface IExperience extends Document {
   requirements: string[];
   difficulty: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED' | 'EXPERT';
   status: 'DRAFT' | 'PUBLISHED' | 'CANCELLED' | 'ARCHIVED';
+  rejectionReason?: string;
   isFeatured: boolean;
   providerId: mongoose.Types.ObjectId;
   createdAt: Date;
@@ -119,6 +120,11 @@ const experienceSchema = new Schema<IExperience>({
     type: String,
     enum: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED', 'EXPERT'],
     default: 'BEGINNER'
+  },
+  rejectionReason: {
+    type: String,
+    trim: true,
+    maxlength: 500
   },
   status: {
     type: String,

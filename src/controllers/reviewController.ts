@@ -85,22 +85,39 @@ export const reviewController = {
         });
       }
 
-      // Verify booking exists and belongs to user
-      if (bookingId) {
-        const booking = await Booking.findById(bookingId);
-        if (!booking || booking.userId.toString() !== userId) {
-          return res.status(403).json({
-            success: false,
-            error: 'Invalid booking or unauthorized',
-          });
-        }
+      // Only a client who really booked the offer can review it, once per booking.
+      const offerFilter: Record<string, unknown> = listingId
+        ? { listingId }
+        : experienceId
+          ? { experienceId }
+          : { serviceId };
+      const eligibleBookings = await Booking.find({
+        userId,
+        ...offerFilter,
+        ...(bookingId ? { _id: bookingId } : {}),
+        status: { $nin: ['CANCELLED', 'REFUNDED'] },
+        $or: [{ status: { $in: ['CONFIRMED', 'COMPLETED'] } }, { paymentStatus: 'COMPLETED' }],
+      }).select('_id').sort({ checkIn: -1 });
+
+      if (!eligibleBookings.length) {
+        return res.status(403).json({
+          success: false,
+          code: 'BOOKING_REQUIRED',
+          error: 'You can only review an offer you have booked',
+        });
       }
 
-      // Check if user already reviewed this booking
-      const existingReview = await Review.findOne({ userId, bookingId });
-      if (existingReview) {
+      const reviewed = await Review.find({
+        userId,
+        bookingId: { $in: eligibleBookings.map((b) => b._id) },
+      }).select('bookingId');
+      const reviewedIds = new Set(reviewed.map((r) => String(r.bookingId)));
+      const bookingToReview = eligibleBookings.find((b) => !reviewedIds.has(String(b._id)));
+
+      if (!bookingToReview) {
         return res.status(400).json({
           success: false,
+          code: 'ALREADY_REVIEWED',
           error: 'You have already reviewed this booking',
         });
       }
@@ -112,7 +129,7 @@ export const reviewController = {
         listingId,
         experienceId,
         serviceId,
-        bookingId,
+        bookingId: bookingToReview._id,
       });
 
       await review.save();

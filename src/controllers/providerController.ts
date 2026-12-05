@@ -32,7 +32,7 @@ export const getProviderDashboard = async (req: Request, res: Response): Promise
 
     const [listings, experiences, services] = await Promise.all([
       Listing.find({ hostId: userId }),
-      Experience.find({ hostId: userId }),
+      Experience.find({ providerId: userId }),
       Service.find({ providerId: userId })
     ]);
 
@@ -169,7 +169,7 @@ export const getProviderEarnings = async (req: Request, res: Response): Promise<
     // Get provider's listings, experiences, and services
     const [listings, experiences, services] = await Promise.all([
       Listing.find({ hostId: userId }),
-      Experience.find({ hostId: userId }),
+      Experience.find({ providerId: userId }),
       Service.find({ providerId: userId })
     ]);
 
@@ -244,7 +244,7 @@ export const getProviderBookings = async (req: Request, res: Response): Promise<
     // Get provider's listings, experiences, and services
     const [listings, experiences, services] = await Promise.all([
       Listing.find({ hostId: userId }),
-      Experience.find({ hostId: userId }),
+      Experience.find({ providerId: userId }),
       Service.find({ providerId: userId })
     ]);
 
@@ -316,7 +316,7 @@ export const updateBookingStatus = async (req: Request, res: Response): Promise<
     // Get provider's listings, experiences, and services
     const [listings, experiences, services] = await Promise.all([
       Listing.find({ hostId: userId }),
-      Experience.find({ hostId: userId }),
+      Experience.find({ providerId: userId }),
       Service.find({ providerId: userId })
     ]);
 
@@ -377,7 +377,7 @@ export const getProviderServices = async (req: Request, res: Response): Promise<
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limitNum)
-      .populate('hostId', 'firstName lastName avatar')
+      .populate('providerId', 'firstName lastName avatar')
       .exec();
 
     const total = await Service.countDocuments(query);
@@ -409,7 +409,7 @@ export const getProviderReviews = async (req: Request, res: Response): Promise<v
 
     const [listings, experiences, services] = await Promise.all([
       Listing.find({ hostId: userId }),
-      Experience.find({ hostId: userId }),
+      Experience.find({ providerId: userId }),
       Service.find({ providerId: userId })
     ]);
 
@@ -473,32 +473,44 @@ export const getProviderReviews = async (req: Request, res: Response): Promise<v
 export const getProviderClients = async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = (req as any).user.id;
-    const listings = await Listing.find({ hostId: userId }).select('_id');
-    const listingIds = listings.map((l) => l._id);
+    // Hosts own listings, providers own experiences and services.
+    const [listings, experiences, services] = await Promise.all([
+      Listing.find({ hostId: userId }).select('_id'),
+      Experience.find({ providerId: userId }).select('_id'),
+      Service.find({ providerId: userId }).select('_id'),
+    ]);
+    const or: any[] = [];
+    if (listings.length) or.push({ listingId: { $in: listings.map((l) => l._id) } });
+    if (experiences.length) or.push({ experienceId: { $in: experiences.map((e) => e._id) } });
+    if (services.length) or.push({ serviceId: { $in: services.map((sv) => sv._id) } });
 
-    if (!listingIds.length) {
+    if (!or.length) {
       res.status(200).json({ success: true, data: [] } as ApiResponse);
       return;
     }
 
     const rows = await Booking.aggregate([
-      { $match: { listingId: { $in: listingIds } } },
+      { $match: { $or: or } },
+      { $lookup: { from: 'listings', localField: 'listingId', foreignField: '_id', as: 'listing' } },
+      { $lookup: { from: 'experiences', localField: 'experienceId', foreignField: '_id', as: 'experience' } },
+      { $lookup: { from: 'services', localField: 'serviceId', foreignField: '_id', as: 'service' } },
       {
-        $lookup: {
-          from: 'listings',
-          localField: 'listingId',
-          foreignField: '_id',
-          as: 'listing'
+        $addFields: {
+          offerTitle: {
+            $ifNull: [
+              { $arrayElemAt: ['$listing.title', 0] },
+              { $ifNull: [{ $arrayElemAt: ['$experience.title', 0] }, { $arrayElemAt: ['$service.title', 0] }] }
+            ]
+          }
         }
       },
-      { $unwind: { path: '$listing', preserveNullAndEmptyArrays: true } },
       {
         $group: {
           _id: '$userId',
           totalBookings: { $sum: 1 },
           totalSpent: { $sum: '$totalPrice' },
           lastBookingDate: { $max: '$createdAt' },
-          properties: { $addToSet: '$listing.title' }
+          properties: { $addToSet: '$offerTitle' }
         }
       },
       { $sort: { lastBookingDate: -1 } }

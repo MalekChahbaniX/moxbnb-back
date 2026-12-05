@@ -6,360 +6,190 @@ import { User } from '../models/User';
 import { Booking } from '../models/Booking';
 import { Review } from '../models/Review';
 
-// ==================== LISTINGS ====================
+/*
+ * Admin moderation.
+ *
+ * Offers have the statuses defined in their models (DRAFT, PUBLISHED, ...).
+ * The admin dashboard speaks in moderation terms, so they are mapped:
+ *   pending  <-> DRAFT       (not visible to clients yet)
+ *   approved <-> PUBLISHED   (RENTED too for listings)
+ *   rejected <-> SUSPENDED / UNAVAILABLE / CANCELLED / ARCHIVED
+ * Approving publishes the offer; rejecting takes it offline.
+ */
 
-export const getAllListings = async (req: Request, res: Response) => {
+type OfferKind = 'listing' | 'service' | 'experience';
+
+const OFFERS = {
+  listing: { model: Listing as any, owner: 'hostId', rejected: 'SUSPENDED', rejectedStatuses: ['SUSPENDED', 'ARCHIVED'], approvedStatuses: ['PUBLISHED', 'RENTED'], label: 'Listing' },
+  service: { model: Service as any, owner: 'providerId', rejected: 'UNAVAILABLE', rejectedStatuses: ['UNAVAILABLE', 'ARCHIVED'], approvedStatuses: ['PUBLISHED'], label: 'Service' },
+  experience: { model: Experience as any, owner: 'providerId', rejected: 'CANCELLED', rejectedStatuses: ['CANCELLED', 'ARCHIVED'], approvedStatuses: ['PUBLISHED'], label: 'Experience' },
+} as const;
+
+const OWNER_FIELDS = 'firstName lastName email phone avatar';
+
+const fullName = (u: any) => (u ? [u.firstName, u.lastName].filter(Boolean).join(' ').trim() : '');
+
+function toModerationStatus(kind: OfferKind, status: string): string {
+  const cfg = OFFERS[kind];
+  if (status === 'DRAFT') return 'pending';
+  if ((cfg.approvedStatuses as readonly string[]).includes(status)) return 'approved';
+  if ((cfg.rejectedStatuses as readonly string[]).includes(status)) return 'rejected';
+  return String(status || '').toLowerCase();
+}
+
+function statusFilter(kind: OfferKind, value: unknown): any {
+  const v = String(value || '').toLowerCase();
+  if (!v || v === 'all') return undefined;
+  if (v === 'pending') return 'DRAFT';
+  if (v === 'approved') return { $in: OFFERS[kind].approvedStatuses };
+  if (v === 'rejected') return { $in: OFFERS[kind].rejectedStatuses };
+  return String(value).toUpperCase();
+}
+
+function toAdminOffer(kind: OfferKind, doc: any) {
+  const ownerDoc = doc?.[OFFERS[kind].owner];
+  const owner = ownerDoc && typeof ownerDoc === 'object'
+    ? { id: String(ownerDoc._id), name: fullName(ownerDoc) || ownerDoc.email || '', email: ownerDoc.email || '', phone: ownerDoc.phone || '' }
+    : null;
+  return {
+    ...doc,
+    id: String(doc._id),
+    rawStatus: doc.status,
+    status: toModerationStatus(kind, doc.status),
+    // Listings and services pages read `host` / `provider` objects,
+    // the experiences page reads `host` as a plain name.
+    host: kind === 'experience' ? owner?.name || '' : owner,
+    provider: owner,
+    image: doc.images?.[0],
+  };
+}
+
+const pageParams = (req: Request) => {
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 10));
+  return { page, limit, skip: (page - 1) * limit };
+};
+
+const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const listOffers = (kind: OfferKind, onlyPending = false) => async (req: Request, res: Response) => {
   try {
-    const { status, search, page = 1, limit = 10, sort = '-createdAt' } = req.query;
-    const skip = (Number(page) - 1) * Number(limit);
-
+    const cfg = OFFERS[kind];
+    const { page, limit, skip } = pageParams(req);
     const filter: any = {};
+    const status = onlyPending ? 'DRAFT' : statusFilter(kind, req.query.status);
     if (status) filter.status = status;
-    if (search) {
-      filter.$or = [
-        { title: { $regex: search, $options: 'i' } },
-        { 'host.name': { $regex: search, $options: 'i' } }
-      ];
+    if (req.query.search) {
+      const regex = { $regex: escapeRegex(String(req.query.search)), $options: 'i' };
+      const owners = await User.find({ $or: [{ firstName: regex }, { lastName: regex }, { email: regex }] }).select('_id').lean();
+      filter.$or = [{ title: regex }, { city: regex }, { [cfg.owner]: { $in: owners.map((o: any) => o._id) } }];
     }
-
-    const listings = await Listing.find(filter)
-      .populate('host', 'name email phone')
-      .sort(sort as any)
-      .skip(skip)
-      .limit(Number(limit))
-      .lean();
-
-    const total = await Listing.countDocuments(filter);
-
+    const [items, total] = await Promise.all([
+      cfg.model.find(filter).populate(cfg.owner, OWNER_FIELDS).sort('-createdAt').skip(skip).limit(limit).lean(),
+      cfg.model.countDocuments(filter),
+    ]);
     res.json({
       success: true,
-      data: listings,
-      pagination: {
-        total,
-        page: Number(page),
-        limit: Number(limit),
-        pages: Math.ceil(total / Number(limit))
-      }
+      data: items.map((item: any) => toAdminOffer(kind, item)),
+      pagination: { total, page, limit, pages: Math.ceil(total / limit) },
     });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
   }
 };
 
-export const getPendingListings = async (req: Request, res: Response) => {
+const offerDetails = (kind: OfferKind) => async (req: Request, res: Response) => {
   try {
-    const { page = 1, limit = 10 } = req.query;
-    const skip = (Number(page) - 1) * Number(limit);
+    const cfg = OFFERS[kind];
+    const item = await cfg.model.findById(req.params.id).populate(cfg.owner, OWNER_FIELDS).lean();
+    if (!item) return res.status(404).json({ success: false, message: `${cfg.label} not found` });
+    res.json({ success: true, data: toAdminOffer(kind, item) });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
 
-    const listings = await Listing.find({ status: 'pending' })
-      .populate('host', 'name email phone')
-      .sort('-createdAt')
-      .skip(skip)
-      .limit(Number(limit))
+const moderateOffer = (kind: OfferKind, decision: 'approve' | 'reject') => async (req: Request, res: Response) => {
+  try {
+    const cfg = OFFERS[kind];
+    const update: any = decision === 'approve'
+      ? { $set: { status: 'PUBLISHED' }, $unset: { rejectionReason: 1 } }
+      : { $set: { status: cfg.rejected, rejectionReason: String(req.body?.reason || '').slice(0, 500) } };
+    const item = await cfg.model
+      .findByIdAndUpdate(req.params.id, update, { new: true, runValidators: true })
+      .populate(cfg.owner, OWNER_FIELDS)
       .lean();
-
-    const total = await Listing.countDocuments({ status: 'pending' });
-
+    if (!item) return res.status(404).json({ success: false, message: `${cfg.label} not found` });
     res.json({
       success: true,
-      data: listings,
-      pagination: {
-        total,
-        page: Number(page),
-        limit: Number(limit)
-      }
+      data: toAdminOffer(kind, item),
+      message: decision === 'approve' ? `${cfg.label} approved` : `${cfg.label} rejected`,
     });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
   }
 };
 
-export const getListingDetails = async (req: Request, res: Response) => {
-  try {
-    const listing = await Listing.findById(req.params.id).populate('host');
-    if (!listing) return res.status(404).json({ success: false, message: 'Listing not found' });
-    res.json({ success: true, data: listing });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-export const approveListing = async (req: Request, res: Response) => {
-  try {
-    const listing = await Listing.findByIdAndUpdate(
-      req.params.id,
-      { status: 'approved', updatedAt: new Date() },
-      { new: true }
-    );
-    if (!listing) return res.status(404).json({ success: false, message: 'Listing not found' });
-    res.json({ success: true, data: listing, message: 'Listing approved' });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-export const rejectListing = async (req: Request, res: Response) => {
-  try {
-    const { reason } = req.body;
-    const listing = await Listing.findByIdAndUpdate(
-      req.params.id,
-      { status: 'rejected', rejectionReason: reason, updatedAt: new Date() },
-      { new: true }
-    );
-    if (!listing) return res.status(404).json({ success: false, message: 'Listing not found' });
-    res.json({ success: true, data: listing, message: 'Listing rejected' });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
+// ==================== LISTINGS ====================
+export const getAllListings = listOffers('listing');
+export const getPendingListings = listOffers('listing', true);
+export const getListingDetails = offerDetails('listing');
+export const approveListing = moderateOffer('listing', 'approve');
+export const rejectListing = moderateOffer('listing', 'reject');
 
 // ==================== SERVICES ====================
-
-export const getAllServices = async (req: Request, res: Response) => {
-  try {
-    const { status, search, page = 1, limit = 10, sort = '-createdAt' } = req.query;
-    const skip = (Number(page) - 1) * Number(limit);
-
-    const filter: any = {};
-    if (status) filter.status = status;
-    if (search) {
-      filter.$or = [
-        { title: { $regex: search, $options: 'i' } }
-      ];
-    }
-
-    const services = await Service.find(filter)
-      .populate('providerId', 'name email phone')
-      .sort(sort as any)
-      .skip(skip)
-      .limit(Number(limit))
-      .lean();
-
-    const total = await Service.countDocuments(filter);
-
-    res.json({
-      success: true,
-      data: services,
-      pagination: {
-        total,
-        page: Number(page),
-        limit: Number(limit),
-        pages: Math.ceil(total / Number(limit))
-      }
-    });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-export const getPendingServices = async (req: Request, res: Response) => {
-  try {
-    const { page = 1, limit = 10 } = req.query;
-    const skip = (Number(page) - 1) * Number(limit);
-
-    const services = await Service.find({ status: 'pending' })
-      .populate('providerId', 'name email phone')
-      .sort('-createdAt')
-      .skip(skip)
-      .limit(Number(limit))
-      .lean();
-
-    const total = await Service.countDocuments({ status: 'pending' });
-
-    res.json({
-      success: true,
-      data: services,
-      pagination: {
-        total,
-        page: Number(page),
-        limit: Number(limit)
-      }
-    });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-export const getServiceDetails = async (req: Request, res: Response) => {
-  try {
-    const service = await Service.findById(req.params.id).populate('providerId');
-    if (!service) return res.status(404).json({ success: false, message: 'Service not found' });
-    res.json({ success: true, data: service });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-export const approveService = async (req: Request, res: Response) => {
-  try {
-    const service = await Service.findByIdAndUpdate(
-      req.params.id,
-      { status: 'approved', updatedAt: new Date() },
-      { new: true }
-    );
-    if (!service) return res.status(404).json({ success: false, message: 'Service not found' });
-    res.json({ success: true, data: service, message: 'Service approved' });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-export const rejectService = async (req: Request, res: Response) => {
-  try {
-    const { reason } = req.body;
-    const service = await Service.findByIdAndUpdate(
-      req.params.id,
-      { status: 'rejected', rejectionReason: reason, updatedAt: new Date() },
-      { new: true }
-    );
-    if (!service) return res.status(404).json({ success: false, message: 'Service not found' });
-    res.json({ success: true, data: service, message: 'Service rejected' });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
+export const getAllServices = listOffers('service');
+export const getPendingServices = listOffers('service', true);
+export const getServiceDetails = offerDetails('service');
+export const approveService = moderateOffer('service', 'approve');
+export const rejectService = moderateOffer('service', 'reject');
 
 // ==================== EXPERIENCES ====================
-
-export const getAllExperiences = async (req: Request, res: Response) => {
-  try {
-    const { status, search, page = 1, limit = 10, sort = '-createdAt' } = req.query;
-    const skip = (Number(page) - 1) * Number(limit);
-
-    const filter: any = {};
-    if (status) filter.status = status;
-    if (search) {
-      filter.$or = [
-        { title: { $regex: search, $options: 'i' } }
-      ];
-    }
-
-    const experiences = await Experience.find(filter)
-      .populate('providerId', 'name email phone')
-      .sort(sort as any)
-      .skip(skip)
-      .limit(Number(limit))
-      .lean();
-
-    const total = await Experience.countDocuments(filter);
-
-    res.json({
-      success: true,
-      data: experiences,
-      pagination: {
-        total,
-        page: Number(page),
-        limit: Number(limit),
-        pages: Math.ceil(total / Number(limit))
-      }
-    });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-export const getPendingExperiences = async (req: Request, res: Response) => {
-  try {
-    const { page = 1, limit = 10 } = req.query;
-    const skip = (Number(page) - 1) * Number(limit);
-
-    const experiences = await Experience.find({ status: 'pending' })
-      .populate('providerId', 'name email phone')
-      .sort('-createdAt')
-      .skip(skip)
-      .limit(Number(limit))
-      .lean();
-
-    const total = await Experience.countDocuments({ status: 'pending' });
-
-    res.json({
-      success: true,
-      data: experiences,
-      pagination: {
-        total,
-        page: Number(page),
-        limit: Number(limit)
-      }
-    });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-export const getExperienceDetails = async (req: Request, res: Response) => {
-  try {
-    const experience = await Experience.findById(req.params.id).populate('providerId');
-    if (!experience) return res.status(404).json({ success: false, message: 'Experience not found' });
-    res.json({ success: true, data: experience });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-export const approveExperience = async (req: Request, res: Response) => {
-  try {
-    const experience = await Experience.findByIdAndUpdate(
-      req.params.id,
-      { status: 'approved', updatedAt: new Date() },
-      { new: true }
-    );
-    if (!experience) return res.status(404).json({ success: false, message: 'Experience not found' });
-    res.json({ success: true, data: experience, message: 'Experience approved' });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-export const rejectExperience = async (req: Request, res: Response) => {
-  try {
-    const { reason } = req.body;
-    const experience = await Experience.findByIdAndUpdate(
-      req.params.id,
-      { status: 'rejected', rejectionReason: reason, updatedAt: new Date() },
-      { new: true }
-    );
-    if (!experience) return res.status(404).json({ success: false, message: 'Experience not found' });
-    res.json({ success: true, data: experience, message: 'Experience rejected' });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
+export const getAllExperiences = listOffers('experience');
+export const getPendingExperiences = listOffers('experience', true);
+export const getExperienceDetails = offerDetails('experience');
+export const approveExperience = moderateOffer('experience', 'approve');
+export const rejectExperience = moderateOffer('experience', 'reject');
 
 // ==================== USERS ====================
+// The dashboard uses lowercase roles and an active/banned status; the
+// database stores uppercase roles and an `isActive` flag.
+
+const ROLE_FROM_DASHBOARD: Record<string, string> = {
+  user: 'CLIENT', client: 'CLIENT', guest: 'GUEST', host: 'HOST', provider: 'PROVIDER', admin: 'ADMIN',
+};
+
+function toAdminUser(user: any) {
+  return {
+    ...user,
+    id: String(user._id),
+    name: fullName(user) || user.email,
+    role: String(user.role || '').toLowerCase(),
+    status: user.isActive === false ? 'banned' : 'active',
+  };
+}
 
 export const getAllUsers = async (req: Request, res: Response) => {
   try {
-    const { role, status, search, page = 1, limit = 10, sort = '-createdAt' } = req.query;
-    const skip = (Number(page) - 1) * Number(limit);
-
-    const filter: any = {};
+    const { page, limit, skip } = pageParams(req);
+    const filter: any = { deletedAt: null };
+    const role = ROLE_FROM_DASHBOARD[String(req.query.role || '').toLowerCase()];
     if (role) filter.role = role;
-    if (status) filter.status = status;
-    if (search) {
-      filter.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { email: { $regex: search, $options: 'i' } }
-      ];
+    const status = String(req.query.status || '').toLowerCase();
+    if (status === 'banned') filter.isActive = false;
+    if (status === 'active') filter.isActive = true;
+    if (req.query.search) {
+      const regex = { $regex: escapeRegex(String(req.query.search)), $options: 'i' };
+      filter.$or = [{ firstName: regex }, { lastName: regex }, { email: regex }];
     }
-
-    const users = await User.find(filter)
-      .select('-password')
-      .sort(sort as any)
-      .skip(skip)
-      .limit(Number(limit))
-      .lean();
-
-    const total = await User.countDocuments(filter);
-
+    const [users, total] = await Promise.all([
+      User.find(filter).select('-password').sort('-createdAt').skip(skip).limit(limit).lean(),
+      User.countDocuments(filter),
+    ]);
     res.json({
       success: true,
-      data: users,
-      pagination: {
-        total,
-        page: Number(page),
-        limit: Number(limit),
-        pages: Math.ceil(total / Number(limit))
-      }
+      data: users.map(toAdminUser),
+      pagination: { total, page, limit, pages: Math.ceil(total / limit) },
     });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
@@ -370,65 +200,58 @@ export const getUserDetails = async (req: Request, res: Response) => {
   try {
     const user = await User.findById(req.params.id).select('-password').lean();
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
-    
-    const listingsCount = await Listing.countDocuments({ host: user._id });
-    const bookingsCount = await Booking.countDocuments({ user: user._id });
-    
-    res.json({ 
-      success: true, 
-      data: {
-        ...user,
-        listingsCount,
-        bookingsCount
-      }
+    const [listingsCount, servicesCount, experiencesCount, bookingsCount] = await Promise.all([
+      Listing.countDocuments({ hostId: user._id }),
+      Service.countDocuments({ providerId: user._id }),
+      Experience.countDocuments({ providerId: user._id }),
+      Booking.countDocuments({ userId: user._id }),
+    ]);
+    res.json({
+      success: true,
+      data: { ...toAdminUser(user), listingsCount, servicesCount, experiencesCount, bookingsCount },
     });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
   }
 };
 
-export const banUser = async (req: Request, res: Response) => {
+const setUserActive = (active: boolean) => async (req: Request, res: Response) => {
   try {
-    const { reason } = req.body;
-    const user = await User.findByIdAndUpdate(
-      req.params.id,
-      { status: 'banned', banReason: reason, bannedAt: new Date() },
-      { new: true }
-    ).select('-password');
-    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
-    res.json({ success: true, data: user, message: 'User banned' });
+    if (!active && String((req as any).user?._id) === String(req.params.id)) {
+      return res.status(400).json({ success: false, message: 'You cannot ban your own account' });
+    }
+    const target = await User.findById(req.params.id).select('role');
+    if (!target) return res.status(404).json({ success: false, message: 'User not found' });
+    if (!active && target.role === 'ADMIN') {
+      return res.status(400).json({ success: false, message: 'An admin account cannot be banned' });
+    }
+    // A banned user (isActive=false) is refused by the auth middleware on every request.
+    const user = await User.findByIdAndUpdate(req.params.id, { $set: { isActive: active } }, { new: true })
+      .select('-password')
+      .lean();
+    res.json({ success: true, data: toAdminUser(user), message: active ? 'User unbanned' : 'User banned' });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
   }
 };
 
-export const unbanUser = async (req: Request, res: Response) => {
-  try {
-    const user = await User.findByIdAndUpdate(
-      req.params.id,
-      { status: 'active', banReason: undefined, bannedAt: undefined },
-      { new: true }
-    ).select('-password');
-    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
-    res.json({ success: true, data: user, message: 'User unbanned' });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
+export const banUser = setUserActive(false);
+export const unbanUser = setUserActive(true);
 
 export const updateUserRole = async (req: Request, res: Response) => {
   try {
-    const { role } = req.body;
-    if (!['user', 'host', 'provider', 'admin'].includes(role)) {
+    const role = ROLE_FROM_DASHBOARD[String(req.body?.role || '').toLowerCase()];
+    if (!role) {
       return res.status(400).json({ success: false, message: 'Invalid role' });
     }
-    const user = await User.findByIdAndUpdate(
-      req.params.id,
-      { role },
-      { new: true }
-    ).select('-password');
+    if (String((req as any).user?._id) === String(req.params.id) && role !== 'ADMIN') {
+      return res.status(400).json({ success: false, message: 'You cannot remove your own admin role' });
+    }
+    const user = await User.findByIdAndUpdate(req.params.id, { $set: { role } }, { new: true, runValidators: true })
+      .select('-password')
+      .lean();
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
-    res.json({ success: true, data: user, message: 'User role updated' });
+    res.json({ success: true, data: toAdminUser(user), message: 'User role updated' });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -494,33 +317,25 @@ export const rejectReview = async (req: Request, res: Response) => {
 };
 
 // ==================== STATISTICS ====================
+// Revenue = bookings that were actually paid.
+const PAID = { paymentStatus: 'COMPLETED' };
+
+const sumRevenue = async (match: any = {}) =>
+  (await Booking.aggregate([{ $match: { ...PAID, ...match } }, { $group: { _id: null, total: { $sum: '$totalPrice' } } }]))[0]?.total || 0;
 
 export const getPlatformOverview = async (req: Request, res: Response) => {
   try {
-    const totalUsers = await User.countDocuments();
-    const totalListings = await Listing.countDocuments();
-    const activeListings = await Listing.countDocuments({ status: 'approved' });
-    const pendingListings = await Listing.countDocuments({ status: 'pending' });
-    const totalBookings = await Booking.countDocuments();
-    const totalRevenue = await Booking.aggregate([
-      {
-        $group: {
-          _id: null,
-          total: { $sum: '$price' }
-        }
-      }
+    const [totalUsers, totalListings, activeListings, pendingListings, totalBookings, totalRevenue] = await Promise.all([
+      User.countDocuments({ deletedAt: null }),
+      Listing.countDocuments(),
+      Listing.countDocuments({ status: 'PUBLISHED' }),
+      Listing.countDocuments({ status: 'DRAFT' }),
+      Booking.countDocuments(),
+      sumRevenue(),
     ]);
-
     res.json({
       success: true,
-      data: {
-        totalUsers,
-        totalListings,
-        activeListings,
-        pendingListings,
-        totalBookings,
-        totalRevenue: totalRevenue[0]?.total || 0
-      }
+      data: { totalUsers, totalListings, activeListings, pendingListings, totalBookings, totalRevenue }
     });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
@@ -530,22 +345,17 @@ export const getPlatformOverview = async (req: Request, res: Response) => {
 export const getRevenueStats = async (req: Request, res: Response) => {
   try {
     const monthlyRevenue = await Booking.aggregate([
+      { $match: PAID },
       {
         $group: {
-          _id: {
-            $dateToString: {
-              format: '%Y-%m',
-              date: '$createdAt'
-            }
-          },
-          revenue: { $sum: '$price' },
+          _id: { $dateToString: { format: '%Y-%m', date: '$createdAt' } },
+          revenue: { $sum: '$totalPrice' },
           bookings: { $sum: 1 }
         }
       },
-      { $sort: { '_id': -1 } },
+      { $sort: { _id: -1 } },
       { $limit: 12 }
     ]);
-
     res.json({ success: true, data: monthlyRevenue });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
@@ -555,14 +365,9 @@ export const getRevenueStats = async (req: Request, res: Response) => {
 export const getUserStats = async (req: Request, res: Response) => {
   try {
     const stats = await User.aggregate([
-      {
-        $group: {
-          _id: '$role',
-          count: { $sum: 1 }
-        }
-      }
+      { $match: { deletedAt: null } },
+      { $group: { _id: { $toLower: '$role' }, count: { $sum: 1 } } }
     ]);
-
     res.json({ success: true, data: stats });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
@@ -605,7 +410,7 @@ export const getAllReservations = async (req: Request, res: Response) => {
     if (status) filter.status = String(status).toUpperCase();
 
     const bookings = await Booking.find(filter)
-      .populate('userId', 'name email')
+      .populate('userId', 'firstName lastName email')
       .populate('listingId', 'title')
       .populate('experienceId', 'title')
       .populate('serviceId', 'title')
@@ -637,7 +442,7 @@ export const getPendingReservations = async (req: Request, res: Response) => {
     const skip = (Number(page) - 1) * Number(limit);
 
     const bookings = await Booking.find({ status: 'PENDING' })
-      .populate('userId', 'name email')
+      .populate('userId', 'firstName lastName email')
       .populate('listingId', 'title')
       .populate('experienceId', 'title')
       .populate('serviceId', 'title')
@@ -678,7 +483,7 @@ export const updateReservationStatus = async (req: Request, res: Response) => {
       { status: normalizedStatus, updatedAt: new Date() },
       { new: true }
     )
-      .populate('userId', 'name email')
+      .populate('userId', 'firstName lastName email')
       .populate('listingId', 'title')
       .populate('experienceId', 'title')
       .populate('serviceId', 'title')
@@ -695,14 +500,8 @@ export const updateReservationStatus = async (req: Request, res: Response) => {
 export const getBookingStats = async (req: Request, res: Response) => {
   try {
     const stats = await Booking.aggregate([
-      {
-        $group: {
-          _id: '$status',
-          count: { $sum: 1 }
-        }
-      }
+      { $group: { _id: '$status', count: { $sum: 1 } } }
     ]);
-
     res.json({ success: true, data: stats });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
@@ -711,29 +510,41 @@ export const getBookingStats = async (req: Request, res: Response) => {
 
 export const getAdminDashboard = async (req: Request, res: Response) => {
   try {
-    const pendingListings = await Listing.countDocuments({ status: 'pending' });
-    const pendingServices = await Service.countDocuments({ status: 'pending' });
-    const pendingExperiences = await Experience.countDocuments({ status: 'pending' });
-    const flaggedReviews = await Review.countDocuments({ flagged: true });
+    const [pendingListings, pendingServices, pendingExperiences, flaggedReviews, totalUsers, activeListings, totalBookings, platformRevenue, recentBookings] = await Promise.all([
+      Listing.countDocuments({ status: 'DRAFT' }),
+      Service.countDocuments({ status: 'DRAFT' }),
+      Experience.countDocuments({ status: 'DRAFT' }),
+      Review.countDocuments({ flagged: true }),
+      User.countDocuments({ deletedAt: null }),
+      Listing.countDocuments({ status: 'PUBLISHED' }),
+      Booking.countDocuments(),
+      sumRevenue(),
+      Booking.find().sort('-createdAt').limit(5)
+        .populate('userId', 'firstName lastName')
+        .populate('listingId', 'title')
+        .populate('experienceId', 'title')
+        .populate('serviceId', 'title')
+        .lean(),
+    ]);
 
     res.json({
       success: true,
       data: {
-        stats: {
-          totalUsers: await User.countDocuments(),
-          activeListings: await Listing.countDocuments({ status: 'approved' }),
-          totalBookings: await Booking.countDocuments(),
-          platformRevenue: (await Booking.aggregate([
-            { $group: { _id: null, total: { $sum: '$price' } } }
-          ]))[0]?.total || 0
-        },
+        stats: { totalUsers, activeListings, totalBookings, platformRevenue },
         pending: {
           listings: pendingListings,
           services: pendingServices,
           experiences: pendingExperiences,
           reviews: flaggedReviews
         },
-        recentActivity: []
+        recentActivity: recentBookings.map((b: any) => ({
+          id: String(b._id),
+          type: 'booking',
+          title: (b.listingId || b.experienceId || b.serviceId)?.title || 'Booking',
+          user: fullName(b.userId),
+          status: b.status === 'PENDING' ? 'pending' : b.status === 'CANCELLED' ? 'warning' : 'success',
+          createdAt: b.createdAt,
+        }))
       }
     });
   } catch (error: any) {

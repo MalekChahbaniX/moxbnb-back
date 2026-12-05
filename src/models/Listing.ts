@@ -27,6 +27,7 @@ export interface IListing extends Document {
   rules: string[];
   targetAudience?: 'GENERAL' | 'STUDENTS' | 'FAMILIES' | 'PROFESSIONALS'; // Audience cible
   status: 'DRAFT' | 'PUBLISHED' | 'RENTED' | 'SUSPENDED' | 'ARCHIVED';
+  rejectionReason?: string;
   isFeatured: boolean;
   hostId: mongoose.Types.ObjectId;
   createdAt: Date;
@@ -152,6 +153,11 @@ const listingSchema = new Schema<IListing>({
     type: String,
     enum: ['GENERAL', 'STUDENTS', 'FAMILIES', 'PROFESSIONALS'],
     default: 'GENERAL'
+  },
+  rejectionReason: {
+    type: String,
+    trim: true,
+    maxlength: 500
   },
   status: {
     type: String,

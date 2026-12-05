@@ -48,6 +48,7 @@ router.patch('/reservations/:id', adminController.updateReservationStatus);
 
 // Platform statistics
 router.get('/statistics/overview', adminController.getPlatformOverview);
+router.get('/statistics/platform', adminController.getPlatformOverview); // used by the web dashboard
 router.get('/statistics/revenue', adminController.getRevenueStats);
 router.get('/statistics/users', adminController.getUserStats);
 router.get('/statistics/bookings', adminController.getBookingStats);
