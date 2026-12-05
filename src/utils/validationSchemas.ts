@@ -200,7 +200,8 @@ export const createReviewSchema = Joi.object({
   listingId: Joi.string().pattern(/^[0-9a-fA-F]{24}$/).optional(),
   experienceId: Joi.string().pattern(/^[0-9a-fA-F]{24}$/).optional(),
   serviceId: Joi.string().pattern(/^[0-9a-fA-F]{24}$/).optional(),
-  bookingId: Joi.string().pattern(/^[0-9a-fA-F]{24}$/).required()
+  // Optional: the server finds the client's eligible booking for the offer.
+  bookingId: Joi.string().pattern(/^[0-9a-fA-F]{24}$/).optional()
 });
 
 export const updateReviewSchema = Joi.object({

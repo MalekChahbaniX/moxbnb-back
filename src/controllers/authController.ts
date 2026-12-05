@@ -80,6 +80,11 @@ export const register = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
+    // Self-registration can only create client, host or provider accounts.
+    // Admin (and any other) roles are granted by an admin, never at sign-up.
+    const requestedRole = String(role || 'CLIENT').toUpperCase();
+    const safeRole = ['CLIENT', 'HOST', 'PROVIDER'].includes(requestedRole) ? requestedRole : 'CLIENT';
+
     // Create new user with all fields
     const userData: any = {
       email,
@@ -87,7 +92,7 @@ export const register = async (req: Request, res: Response): Promise<void> => {
       firstName,
       lastName,
       phone,
-      role
+      role: safeRole
     };
 
     // Add provider specific fields if present

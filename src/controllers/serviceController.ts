@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { canSeeOffer } from '../middleware/auth';
 import { Service } from '../models';
 import { ApiResponse } from '../types';
 
@@ -52,10 +53,10 @@ export const getServiceById = async (req: Request, res: Response): Promise<void>
   try {
     const { id } = req.params;
     const service = await Service.findById(id)
-      .populate('providerId', 'firstName lastName avatar phone email')
+      .populate('providerId', 'firstName lastName avatar')
       .exec();
 
-    if (!service || !['PUBLISHED', 'UNAVAILABLE'].includes(service.status)) {
+    if (!service || !(await canSeeOffer(req, service.status, service.providerId, ['PUBLISHED', 'UNAVAILABLE']))) {
       res.status(404).json({
         success: false,
         error: 'Service not found'
@@ -120,6 +121,24 @@ export const getMyServices = async (req: Request, res: Response): Promise<void> 
   }
 };
 
+/**
+ * Durations arrive as minutes (60) or as text typed by providers
+ * ("2 heures", "1h30", "90 min", "2 hours"). They are stored in minutes.
+ */
+export function parseDurationMinutes(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? Math.round(value) : null;
+  const text = String(value ?? '').toLowerCase().replace(',', '.').trim();
+  if (!text) return null;
+  if (/^\d+(\.\d+)?$/.test(text)) return Math.round(Number(text));
+  const hm = text.match(/(\d+(?:\.\d+)?)\s*(?:h|heures?|hours?|hrs?|ساعات|ساعة)\s*(\d+)?/);
+  if (hm) return Math.round(Number(hm[1]) * 60 + (hm[2] ? Number(hm[2]) : 0));
+  const m = text.match(/(\d+(?:\.\d+)?)\s*(?:m|mn|mins?|minutes?|دقيقة|دقائق)/);
+  if (m) return Math.round(Number(m[1]));
+  const days = text.match(/(\d+(?:\.\d+)?)\s*(?:j|jours?|days?|يوم|أيام)/);
+  if (days) return Math.round(Number(days[1]) * 24 * 60);
+  return null;
+}
+
 export const createService = async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = (req as any).user.id;
@@ -151,13 +170,22 @@ export const createService = async (req: Request, res: Response): Promise<void> 
       return;
     }
 
+    const durationMinutes = parseDurationMinutes(duration);
+    if (!durationMinutes) {
+      res.status(400).json({
+        success: false,
+        error: 'Invalid duration: use minutes (e.g. 90) or a text like "2 heures"'
+      } as ApiResponse);
+      return;
+    }
+
     // Prepare service data
     const serviceData: any = {
       title,
       description,
       category,
       price: Number(price),
-      duration: Number(duration),
+      duration: durationMinutes,
       location,
       city,
       country,
@@ -167,7 +195,7 @@ export const createService = async (req: Request, res: Response): Promise<void> 
       requirements,
       included,
       notIncluded,
-      status: status === 'active' ? 'PUBLISHED' : 'DRAFT',
+      status: status === 'active' || status === 'PUBLISHED' ? 'PUBLISHED' : 'DRAFT',
       providerId: userId
     };
 
@@ -193,9 +221,20 @@ export const updateService = async (req: Request, res: Response): Promise<void> 
     const { id } = req.params;
     const userId = (req as any).user.id;
 
+    // Ownership and promotion fields cannot be changed through this route.
+    const { providerId: _owner, promotionStatus: _ps, rejectionReason: _rr, _id: _id2, ...update } = req.body || {};
+    if (update.duration !== undefined) {
+      const durationMinutes = parseDurationMinutes(update.duration);
+      if (!durationMinutes) {
+        res.status(400).json({ success: false, error: 'Invalid duration' } as ApiResponse);
+        return;
+      }
+      update.duration = durationMinutes;
+    }
+
     const service = await Service.findOneAndUpdate(
       { _id: id, providerId: userId },
-      req.body,
+      update,
       { new: true, runValidators: true }
     );
 

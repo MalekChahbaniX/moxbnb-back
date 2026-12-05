@@ -132,7 +132,8 @@ export const changePassword = async (req: AuthenticatedRequest, res: Response): 
     const userId = req.user?.id;
     const { currentPassword, newPassword } = req.body;
 
-    const user = await User.findById(userId);
+    // password is `select: false` in the model: load it explicitly to compare it.
+    const user = await User.findById(userId).select('+password');
     if (!user) {
       res.status(404).json({
         success: false,
@@ -230,7 +231,8 @@ export const deleteAccount = async (req: AuthenticatedRequest, res: Response): P
     const userId = req.user?.id;
     const { password } = req.body;
 
-    const user = await User.findById(userId);
+    // password is `select: false` in the model: load it explicitly to compare it.
+    const user = await User.findById(userId).select('+password');
     if (!user) {
       res.status(404).json({
         success: false,

@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { canSeeOffer } from '../middleware/auth';
 import { Experience } from '../models';
 import { ApiResponse } from '../types';
 
@@ -52,10 +53,10 @@ export const getExperienceById = async (req: Request, res: Response): Promise<vo
   try {
     const { id } = req.params;
     const experience = await Experience.findById(id)
-      .populate('providerId', 'firstName lastName avatar phone email')
+      .populate('providerId', 'firstName lastName avatar')
       .exec();
 
-    if (!experience || experience.status !== 'PUBLISHED') {
+    if (!experience || !(await canSeeOffer(req, experience.status, experience.providerId, ['PUBLISHED']))) {
       res.status(404).json({
         success: false,
         error: 'Experience not found'

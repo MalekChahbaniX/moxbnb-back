@@ -282,6 +282,7 @@ export const promotionController = {
         itemId: req.body.itemId,
         checkIn: req.body.checkIn,
         checkOut: req.body.checkOut,
+        guests: req.body.guests,
       });
       const code = await findRedeemablePromoCode(req.body.code, userId);
       const discountAmount = Math.round(quote.originalPrice * (code.percent / 100) * 100) / 100;

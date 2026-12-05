@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { canSeeOffer } from '../middleware/auth';
 import { Listing, Experience, Service, Booking, Review } from '../models';
 import { ApiResponse, PaginationInfo, QueryParams } from '../types';
 
@@ -291,10 +292,10 @@ export const getListingById = async (req: Request, res: Response): Promise<void>
     const { id } = req.params;
 
     const listing = await Listing.findById(id)
-      .populate('hostId', 'firstName lastName lastName avatar phone email')
+      .populate('hostId', 'firstName lastName avatar')
       .exec();
 
-    if (!listing) {
+    if (!listing || !(await canSeeOffer(req, listing.status, listing.hostId, ['PUBLISHED', 'RENTED']))) {
       res.status(404).json({
         success: false,
         error: 'Listing not found'

@@ -62,6 +62,7 @@ export const createBooking = async (req: Request, res: Response): Promise<void> 
       itemId: req.body[itemKey],
       checkIn: req.body.checkIn,
       checkOut: req.body.checkOut,
+      guests: req.body.guests,
     });
 
     let discountAmount = quote.offerDiscount;
@@ -131,6 +132,7 @@ export const createBooking = async (req: Request, res: Response): Promise<void> 
     }
     if (typeof error?.message === 'string' && (error.message === 'Invalid offer ID' || error.message === 'This offer is unavailable for booking' ||
       error?.message === 'Check-out date must be after check-in date' ||
+      error.message.startsWith('This experience accepts at most') ||
       error.message.toLowerCase().includes('promo code'))) {
       res.status(400).json({ success: false, error: error.message } as ApiResponse);
       return;

@@ -3,6 +3,31 @@ import jwt from 'jsonwebtoken';
 import { config } from '../config/config';
 import { User } from '../models';
 
+/**
+ * For public routes: returns the logged-in user if a valid token is sent,
+ * otherwise null (never rejects the request).
+ */
+export const getOptionalUser = async (req: Request): Promise<any | null> => {
+  try {
+    const token = (req as any).header('Authorization')?.replace('Bearer ', '');
+    if (!token) return null;
+    const decoded = jwt.verify(token, config.jwt.secret) as any;
+    const user = await User.findById(decoded.id).select('_id role isActive');
+    return user && user.isActive ? user : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Published offers are public; drafts and offline offers only for their owner or an admin. */
+export const canSeeOffer = async (req: Request, status: string, ownerId: unknown, publicStatuses: string[]): Promise<boolean> => {
+  if (publicStatuses.includes(status)) return true;
+  const user = await getOptionalUser(req);
+  if (!user) return false;
+  const owner = ownerId && typeof ownerId === 'object' && (ownerId as any)._id ? (ownerId as any)._id : ownerId;
+  return user.role === 'ADMIN' || String(user._id) === String(owner);
+};
+
 export interface AuthenticatedRequest extends Request {
   user?: any;
   query: any;

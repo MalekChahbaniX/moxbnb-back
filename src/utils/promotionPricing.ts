@@ -8,6 +8,7 @@ type PriceRequest = {
   itemId: string;
   checkIn?: string | Date;
   checkOut?: string | Date;
+  guests?: number;
 };
 
 export async function calculatePromotionQuote(input: PriceRequest) {
@@ -35,6 +36,14 @@ export async function calculatePromotionQuote(input: PriceRequest) {
       throw new Error('Check-out date must be after check-in date');
     }
     multiplier = nights;
+  } else if (input.type === 'EXPERIENCE') {
+    // Experiences are priced per person.
+    const guests = Math.max(1, Math.floor(Number(input.guests) || 1));
+    const maxGuests = Number((item as any).maxGuests) || 0;
+    if (maxGuests && guests > maxGuests) {
+      throw new Error(`This experience accepts at most ${maxGuests} participants`);
+    }
+    multiplier = guests;
   }
 
   const originalPrice = Math.round(Number(item.price) * multiplier * 100) / 100;
