@@ -102,7 +102,8 @@ export const createBooking = async (req: Request, res: Response): Promise<void> 
       type,
       [itemKey]: req.body[itemKey],
       checkIn: req.body.checkIn,
-      checkOut: req.body.checkOut,
+      // Only stays have a check-out date; experiences and services happen on one day.
+      checkOut: type === 'PROPERTY' ? req.body.checkOut : undefined,
       guests: req.body.guests,
       specialRequests: req.body.specialRequests,
       paymentProvider: req.body.paymentProvider,
