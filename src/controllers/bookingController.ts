@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { notifyUser, bookingParams, bookingOwnerId } from '../services/notificationService';
 import { Booking } from '../models';
 import { ApiResponse } from '../types';
 import { calculatePromotionQuote, findRedeemablePromoCode, redeemPromoCode, releasePromoCodeForBooking, undoPromoCodeRedemption } from '../utils/promotionPricing';
@@ -122,6 +123,15 @@ export const createBooking = async (req: Request, res: Response): Promise<void> 
     await booking.populate('experienceId');
     await booking.populate('serviceId');
 
+    const owner = bookingOwnerId(booking);
+    if (owner) {
+      const client = (req as any).user;
+      notifyUser(owner, 'bookingRequest', bookingParams(booking, [client?.firstName, client?.lastName].filter(Boolean).join(' ')), {
+        bookingId: String(booking._id),
+        screen: 'ProBookings',
+      });
+    }
+
     res.status(201).json({
       success: true,
       data: booking
@@ -242,6 +252,20 @@ export const cancelBooking = async (req: Request, res: Response): Promise<void> 
       await releasePromoCodeForBooking(booking.promoCode, userId);
     }
 
+    await booking.populate([
+      { path: 'listingId', select: 'title hostId' },
+      { path: 'experienceId', select: 'title providerId' },
+      { path: 'serviceId', select: 'title providerId' },
+    ]);
+    const owner = bookingOwnerId(booking);
+    if (owner) {
+      const client = (req as any).user;
+      notifyUser(owner, 'bookingCancelledByClient', bookingParams(booking, [client?.firstName, client?.lastName].filter(Boolean).join(' ')), {
+        bookingId: String(booking._id),
+        screen: 'ProBookings',
+      });
+    }
+
     res.status(200).json({
       success: true,
       data: booking,
@@ -258,10 +282,10 @@ export const cancelBooking = async (req: Request, res: Response): Promise<void> 
 export const confirmBooking = async (req: Request, res: Response): Promise<void> => {
   try {
     const { id } = req.params;
-    const userId = (req as any).user.id;
 
+    // Admin only (see routes): confirms a booking that is still pending.
     const booking = await Booking.findOneAndUpdate(
-      { _id: id, userId },
+      { _id: id, status: 'PENDING' },
       { status: 'CONFIRMED' },
       { new: true }
     );
@@ -269,10 +293,13 @@ export const confirmBooking = async (req: Request, res: Response): Promise<void>
     if (!booking) {
       res.status(404).json({
         success: false,
-        error: 'Booking not found or access denied'
+        error: 'Booking not found or not pending'
       } as ApiResponse);
       return;
     }
+
+    await booking.populate([{ path: 'listingId', select: 'title' }, { path: 'experienceId', select: 'title' }, { path: 'serviceId', select: 'title' }]);
+    notifyUser(String(booking.userId), 'bookingConfirmed', bookingParams(booking), { bookingId: String(booking._id), screen: 'MyBookings' });
 
     res.status(200).json({
       success: true,

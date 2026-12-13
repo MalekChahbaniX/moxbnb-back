@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { touchLastSeen } from '../utils/presence';
 import jwt from 'jsonwebtoken';
 import { config } from '../config/config';
 import { User } from '../models';
@@ -71,6 +72,7 @@ export const authMiddleware = async (
     }
 
     req.user = user;
+    touchLastSeen(String(user._id));
     next();
   } catch (error) {
     res.status(401).json({

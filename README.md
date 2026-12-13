@@ -189,6 +189,14 @@ PORT=3000
 NODE_ENV=development
 ```
 
+**Notifications push** (Firebase Cloud Messaging) :
+```env
+# Fichier JSON du compte de service Firebase, encodé en base64 sur une ligne :
+#   base64 -w0 service-account.json
+# Sans cette variable, les notifications push sont désactivées (in-app et email restent actifs).
+FIREBASE_SERVICE_ACCOUNT_BASE64=
+```
+
 **Paiements** (au moins un requis) :
 ```env
 # Online payment stays off until a real provider account is configured

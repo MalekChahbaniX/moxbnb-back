@@ -33,6 +33,11 @@ export interface IUser extends Document {
   address?: string;
   city?: string;
   description?: string;
+  // Online status: "online" is set by the app (foreground/background),
+  // lastSeenAt by every authenticated request.
+  presence?: { online?: boolean; lastSeenAt?: Date };
+  // Firebase Cloud Messaging tokens of the user's devices (push notifications).
+  pushTokens?: Array<{ token: string; platform?: string; updatedAt?: Date }>;
   settings?: {
     language?: string;
     currency?: string;
@@ -236,6 +241,19 @@ const userSchema = new Schema<IUser>({
     showPhone: { type: Boolean, default: false },
     autoReplyEnabled: { type: Boolean, default: false },
     autoReplyMessage: { type: String, maxlength: 1000, default: '' }
+  },
+  presence: {
+    online: { type: Boolean, default: false },
+    lastSeenAt: { type: Date, default: null }
+  },
+  pushTokens: {
+    type: [{
+      token: { type: String, required: true },
+      platform: { type: String, default: 'android' },
+      updatedAt: { type: Date, default: Date.now }
+    }],
+    select: false,
+    default: []
   },
   favorites: [{
     type: { type: String, required: true },

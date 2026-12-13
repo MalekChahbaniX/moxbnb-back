@@ -8,6 +8,8 @@ export interface IMessage extends Document {
   senderId: mongoose.Types.ObjectId;
   receiverId: mongoose.Types.ObjectId;
   bookingId?: mongoose.Types.ObjectId;
+  // Users who deleted the conversation on their side (the other one keeps it).
+  deletedFor: mongoose.Types.ObjectId[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -45,7 +47,8 @@ const messageSchema = new Schema<IMessage>({
   bookingId: {
     type: Schema.Types.ObjectId,
     ref: 'Booking'
-  }
+  },
+  deletedFor: [{ type: Schema.Types.ObjectId, ref: 'User' }]
 }, {
   timestamps: true
 });

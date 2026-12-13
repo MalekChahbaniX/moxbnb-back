@@ -1,6 +1,9 @@
 import { Request, Response } from 'express';
-import { Message } from '../models';
+import mongoose from 'mongoose';
+import { Booking, Experience, Listing, Message, Service, User } from '../models';
 import { ApiResponse } from '../types';
+import { publicPresence } from '../utils/presence';
+import { notifyUser } from '../services/notificationService';
 
 const fullName = (user: any): string => {
   if (!user) return 'Utilisateur';
@@ -13,10 +16,11 @@ export const getConversations = async (req: Request, res: Response): Promise<voi
 
     const messages = await Message.find({
       $or: [{ senderId: userId }, { receiverId: userId }],
+      deletedFor: { $ne: userId },
     })
       .sort({ createdAt: -1 })
-      .populate('senderId', 'firstName lastName avatar role')
-      .populate('receiverId', 'firstName lastName avatar role')
+      .populate('senderId', 'firstName lastName avatar role presence settings.showOnlineStatus')
+      .populate('receiverId', 'firstName lastName avatar role presence settings.showOnlineStatus')
       .populate({
         path: 'bookingId',
         select: 'listingId experienceId serviceId',
@@ -49,7 +53,7 @@ export const getConversations = async (req: Request, res: Response): Promise<voi
           lastMessage: msg.content,
           lastMessageTime: msg.createdAt,
           unreadCount: 0,
-          isOnline: false,
+          ...publicPresence(other),
           listingTitle: listingRef?.title,
           listingImage: Array.isArray(listingRef?.images) ? listingRef.images[0] : undefined,
           isHost: ['HOST', 'PROVIDER'].includes(String(other?.role || '')),
@@ -79,15 +83,24 @@ export const getThread = async (req: Request, res: Response): Promise<void> => {
     const userId = String((req as any).user.id);
     const { userId: otherUserId } = req.params;
 
-    const messages = await Message.find({
-      $or: [
-        { senderId: userId, receiverId: otherUserId },
-        { senderId: otherUserId, receiverId: userId },
-      ],
-    })
-      .sort({ createdAt: 1 })
-      .populate('senderId', '_id')
-      .exec();
+    if (!mongoose.isValidObjectId(otherUserId)) {
+      res.status(400).json({ success: false, error: 'Invalid user id' } as ApiResponse);
+      return;
+    }
+
+    const [messages, other] = await Promise.all([
+      Message.find({
+        $or: [
+          { senderId: userId, receiverId: otherUserId },
+          { senderId: otherUserId, receiverId: userId },
+        ],
+        deletedFor: { $ne: userId },
+      })
+        .sort({ createdAt: 1 })
+        .populate('senderId', '_id')
+        .exec(),
+      User.findById(otherUserId).select('firstName lastName avatar role presence settings.showOnlineStatus settings.allowDirectMessages').lean(),
+    ]);
 
     const payload = messages.map((m) => {
       const sender = m.senderId as any;
@@ -103,7 +116,17 @@ export const getThread = async (req: Request, res: Response): Promise<void> => {
 
     res.status(200).json({
       success: true,
-      data: { messages: payload },
+      data: {
+        messages: payload,
+        participant: other
+          ? {
+              id: String((other as any)._id),
+              name: fullName(other),
+              avatar: (other as any).avatar || null,
+              ...publicPresence(other),
+            }
+          : null,
+      },
     } as ApiResponse);
   } catch (error: any) {
     res.status(500).json({
@@ -113,17 +136,75 @@ export const getThread = async (req: Request, res: Response): Promise<void> => {
   }
 };
 
+/** True when the two users are linked by a booking (either side owns the offer). */
+const shareABooking = async (a: string, b: string): Promise<boolean> => {
+  const ownedBy = async (ownerId: string) => {
+    const [listings, experiences, services] = await Promise.all([
+      Listing.find({ hostId: ownerId }).select('_id').lean(),
+      Experience.find({ providerId: ownerId }).select('_id').lean(),
+      Service.find({ providerId: ownerId }).select('_id').lean(),
+    ]);
+    return {
+      $or: [
+        { listingId: { $in: listings.map((x) => x._id) } },
+        { experienceId: { $in: experiences.map((x) => x._id) } },
+        { serviceId: { $in: services.map((x) => x._id) } },
+      ],
+    };
+  };
+  const [ofB, ofA] = await Promise.all([ownedBy(b), ownedBy(a)]);
+  return !!(await Booking.exists({ $or: [{ userId: a, ...ofB }, { userId: b, ...ofA }] }));
+};
+
 export const sendMessage = async (req: Request, res: Response): Promise<void> => {
   try {
-    const senderId = (req as any).user.id;
-    const { receiverId, content, type = 'TEXT', bookingId } = req.body;
+    const sender = (req as any).user;
+    const senderId = String(sender.id);
+    const { receiverId, type = 'TEXT', bookingId } = req.body || {};
+    const content = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+
+    if (!content || !mongoose.isValidObjectId(receiverId) || String(receiverId) === senderId) {
+      res.status(400).json({ success: false, error: 'A recipient and a message are required' } as ApiResponse);
+      return;
+    }
+    const receiver: any = await User.findById(receiverId).select('isActive settings.allowDirectMessages').lean();
+    if (!receiver || receiver.isActive === false) {
+      res.status(404).json({ success: false, error: 'Recipient not found' } as ApiResponse);
+      return;
+    }
+
+    // "Direct messages" off: only people already in a conversation or linked
+    // by a booking can write. Admins (support) always can.
+    if (receiver.settings?.allowDirectMessages === false && sender.role !== 'ADMIN') {
+      const alreadyTalking = await Message.exists({ senderId: receiverId, receiverId: senderId });
+      if (!alreadyTalking && !(await shareABooking(senderId, String(receiverId)))) {
+        res.status(403).json({
+          success: false,
+          code: 'DIRECT_MESSAGES_DISABLED',
+          error: 'This user does not accept direct messages',
+        } as ApiResponse);
+        return;
+      }
+    }
 
     const message = await Message.create({
       senderId,
       receiverId,
       content,
       type,
-      bookingId,
+      bookingId: mongoose.isValidObjectId(bookingId) ? bookingId : undefined,
+    });
+
+    // The recipient sees the conversation again if they had deleted it.
+    await Message.updateMany(
+      { $or: [{ senderId, receiverId }, { senderId: receiverId, receiverId: senderId }], deletedFor: receiverId },
+      { $pull: { deletedFor: receiverId } }
+    );
+
+    const name = [sender.firstName, sender.lastName].filter(Boolean).join(' ') || 'MoxBNB';
+    notifyUser(String(receiverId), 'newMessage', { name, preview: content.length > 140 ? `${content.slice(0, 137)}…` : content }, {
+      senderId,
+      screen: 'Chat',
     });
 
     res.status(201).json({
@@ -165,12 +246,16 @@ export const deleteConversation = async (req: Request, res: Response): Promise<v
     const userId = (req as any).user.id;
     const { userId: otherUserId } = req.params;
 
-    await Message.deleteMany({
-      $or: [
-        { senderId: userId, receiverId: otherUserId },
-        { senderId: otherUserId, receiverId: userId },
-      ],
-    });
+    // Hidden for this user only: the other person keeps the history.
+    await Message.updateMany(
+      {
+        $or: [
+          { senderId: userId, receiverId: otherUserId },
+          { senderId: otherUserId, receiverId: userId },
+        ],
+      },
+      { $addToSet: { deletedFor: userId } }
+    );
 
     res.status(200).json({
       success: true,

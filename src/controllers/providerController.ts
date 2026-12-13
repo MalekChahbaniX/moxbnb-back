@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { notifyUser, bookingParams } from '../services/notificationService';
 import { releasePromoCodeForBooking } from '../utils/promotionPricing';
 import { User, Listing, Experience, Service, Booking, Review, Message } from '../models';
 import { ApiResponse } from '../types';
@@ -369,6 +370,17 @@ export const updateBookingStatus = async (req: Request, res: Response): Promise<
         error: 'Booking not found or access denied'
       } as ApiResponse);
       return;
+    }
+
+    if (current.status !== status) {
+      const event = status === 'CONFIRMED' ? 'bookingConfirmed'
+        : status === 'CANCELLED' ? 'bookingCancelledByHost'
+        : status === 'COMPLETED' ? 'bookingCompleted'
+        : null;
+      const clientId = (booking.userId as any)?._id || booking.userId;
+      if (event && clientId) {
+        notifyUser(String(clientId), event, bookingParams(booking), { bookingId: String(booking._id), screen: 'MyBookings' });
+      }
     }
 
     res.status(200).json({

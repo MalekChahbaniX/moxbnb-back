@@ -3,7 +3,7 @@ import mongoose, { Schema, Document } from 'mongoose';
 export interface INotification extends Document {
   title: string;
   message: string;
-  type: 'BOOKING_CONFIRMED' | 'BOOKING_CANCELLED' | 'NEW_MESSAGE' | 'REVIEW_RECEIVED' | 'PAYMENT_SUCCESS' | 'PAYMENT_FAILED' | 'SYSTEM_UPDATE';
+  type: 'BOOKING_REQUEST' | 'BOOKING_CONFIRMED' | 'BOOKING_CANCELLED' | 'BOOKING_COMPLETED' | 'NEW_MESSAGE' | 'REVIEW_RECEIVED' | 'PAYMENT_SUCCESS' | 'PAYMENT_FAILED' | 'SYSTEM_UPDATE';
   data?: Record<string, any>;
   isRead: boolean;
   userId: mongoose.Types.ObjectId;
@@ -26,7 +26,7 @@ const notificationSchema = new Schema<INotification>({
   type: {
     type: String,
     required: true,
-    enum: ['BOOKING_CONFIRMED', 'BOOKING_CANCELLED', 'NEW_MESSAGE', 'REVIEW_RECEIVED', 'PAYMENT_SUCCESS', 'PAYMENT_FAILED', 'SYSTEM_UPDATE']
+    enum: ['BOOKING_REQUEST', 'BOOKING_CONFIRMED', 'BOOKING_CANCELLED', 'BOOKING_COMPLETED', 'NEW_MESSAGE', 'REVIEW_RECEIVED', 'PAYMENT_SUCCESS', 'PAYMENT_FAILED', 'SYSTEM_UPDATE']
   },
   data: {
     type: Schema.Types.Mixed

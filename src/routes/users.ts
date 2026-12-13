@@ -13,6 +13,9 @@ router.put('/password', authMiddleware, userController.changePassword);
 router.get('/settings', authMiddleware, userController.getSettings);
 router.put('/settings', authMiddleware, userController.updateSettings);
 router.delete('/account', authMiddleware, userController.deleteAccount);
+router.post('/presence', authMiddleware, userController.updatePresence);
+router.post('/push-token', authMiddleware, userController.registerPushToken);
+router.delete('/push-token', authMiddleware, userController.removePushToken);
 router.get('/export', authMiddleware, userController.exportData);
 
 // Restrict IDs to MongoDB ObjectId format so static paths can never match this route.
