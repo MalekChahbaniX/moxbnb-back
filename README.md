@@ -191,10 +191,11 @@ NODE_ENV=development
 
 **Paiements** (au moins un requis) :
 ```env
-# Stripe (international)
-STRIPE_SECRET_KEY=sk_test_...
 # Online payment stays off until a real provider account is configured
 ONLINE_PAYMENT_ENABLED=false
+
+# Stripe (international)
+STRIPE_SECRET_KEY=sk_test_...
 STRIPE_PUBLISHABLE_KEY=pk_test_...
 STRIPE_WEBHOOK_SECRET=whsec_...
 
