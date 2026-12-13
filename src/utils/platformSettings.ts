@@ -65,4 +65,12 @@ export const publicPlatformSettings = (s: PlatformSettingsData) => ({
   maintenanceMode: s.general.maintenanceMode,
   maintenanceMessage: s.general.maintenanceMessage,
   passwordMinLength: s.security.passwordMinLength,
+  onlinePaymentEnabled: onlinePaymentEnabled(),
 });
+
+/**
+ * Online payment is switched on from the server .env (ONLINE_PAYMENT_ENABLED=true)
+ * once a real payment provider account is configured. Off by default.
+ */
+export const onlinePaymentEnabled = (): boolean =>
+  String(process.env.ONLINE_PAYMENT_ENABLED || '').toLowerCase() === 'true';

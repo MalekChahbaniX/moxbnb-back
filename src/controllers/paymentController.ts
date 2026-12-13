@@ -3,6 +3,7 @@ import { Booking } from '../models/Booking';
 import { User } from '../models/User';
 import { notificationController } from './notificationController';
 import { paymentService, PaymentProvider } from '../services/paymentService';
+import { onlinePaymentEnabled } from '../utils/platformSettings';
 
 export const paymentController = {
   // Get available payment providers
@@ -23,6 +24,13 @@ export const paymentController = {
 
   // Create payment intent
   createPaymentIntent: async (req: Request, res: Response) => {
+    if (!onlinePaymentEnabled()) {
+      return res.status(503).json({
+        success: false,
+        code: 'PAYMENT_UNAVAILABLE',
+        error: 'Online payment is not available yet',
+      });
+    }
     try {
       const userId = (req as any).user?.id;
       const { bookingId, amount, currency = 'tnd', provider = 'STRIPE', returnUrl, cancelUrl } = req.body;
@@ -97,10 +105,12 @@ export const paymentController = {
         },
       });
     } catch (error: any) {
+      // Provider errors (bad key, provider down...) stay in the logs: never shown to users.
       console.error('Payment intent error:', error);
-      res.status(500).json({
+      res.status(502).json({
         success: false,
-        error: error.message || 'Failed to create payment intent',
+        code: 'PAYMENT_UNAVAILABLE',
+        error: 'Online payment is temporarily unavailable',
       });
     }
   },

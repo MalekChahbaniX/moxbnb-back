@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { releasePromoCodeForBooking } from '../utils/promotionPricing';
 import { User, Listing, Experience, Service, Booking, Review, Message } from '../models';
 import { ApiResponse } from '../types';
 
@@ -258,12 +259,12 @@ export const getProviderBookings = async (req: Request, res: Response): Promise<
       ]
     };
     
-    if (status) {
-      query.status = status;
+    if (status && String(status).toLowerCase() !== 'all') {
+      query.status = String(status).toUpperCase();
     }
 
-    const pageNum = Number(page);
-    const limitNum = Number(limit);
+    const pageNum = Math.max(1, Number(page) || 1);
+    const limitNum = Math.min(100, Math.max(1, Number(limit) || 10));
     const skip = (pageNum - 1) * limitNum;
 
     const bookings = await Booking.find(query)
@@ -330,6 +331,28 @@ export const updateBookingStatus = async (req: Request, res: Response): Promise<
         { serviceId: { $in: services.map(s => s._id) } }
       ]
     };
+
+    // Allowed changes for the owner of the offer.
+    const NEXT: Record<string, string[]> = {
+      PENDING: ['CONFIRMED', 'CANCELLED'],
+      CONFIRMED: ['COMPLETED', 'CANCELLED'],
+    };
+    const current = await Booking.findOne(bookingQuery).select('status paymentStatus promoCode userId');
+    if (!current) {
+      res.status(404).json({ success: false, error: 'Booking not found or access denied' } as ApiResponse);
+      return;
+    }
+    if (current.status !== status && !(NEXT[current.status] || []).includes(status)) {
+      res.status(409).json({
+        success: false,
+        code: 'INVALID_STATUS_CHANGE',
+        error: `A ${current.status.toLowerCase()} booking cannot become ${status.toLowerCase()}`
+      } as ApiResponse);
+      return;
+    }
+    if (status === 'CANCELLED' && current.status !== 'CANCELLED' && current.paymentStatus !== 'COMPLETED' && (current as any).promoCode) {
+      await releasePromoCodeForBooking((current as any).promoCode, String(current.userId));
+    }
 
     const booking = await Booking.findOneAndUpdate(
       bookingQuery,
