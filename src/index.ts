@@ -32,6 +32,7 @@ import transportationRoutes from './routes/transportation';
 import promotionRoutes from './routes/promotions';
 import settingsRoutes from './routes/settings';
 import { maintenanceGuard } from './middleware/maintenance';
+import { pushEnabled } from './services/pushService';
 
 const app = express();
 
@@ -43,6 +44,9 @@ const startServer = async () => {
   try {
     // Connect to MongoDB
     await connectDB();
+
+    // Says at startup whether push notifications are configured (Firebase key in .env).
+    pushEnabled();
 
     // Security middleware
     app.use(helmet({

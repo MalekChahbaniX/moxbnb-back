@@ -1,5 +1,6 @@
 import Joi from 'joi';
 import { getPlatformSettings, updatePlatformSettings } from '../utils/platformSettings';
+import { pushEnabled } from '../services/pushService';
 import { Request, Response } from 'express';
 import { Listing } from '../models/Listing';
 import { Service } from '../models/Service';
@@ -599,7 +600,7 @@ const SETTINGS_FIELDS: Record<"general" | "security", Joi.SchemaMap> = {
 
 export const getSettings = async (_req: Request, res: Response) => {
   try {
-    res.json({ success: true, data: await getPlatformSettings() });
+    res.json({ success: true, data: { ...(await getPlatformSettings()), pushEnabled: pushEnabled() } });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
   }

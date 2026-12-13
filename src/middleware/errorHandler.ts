@@ -15,8 +15,12 @@ export const errorHandler = (
   let error = { ...err };
   error.message = err.message;
 
-  // Log error
-  logger.error(err);
+  // Unknown routes are routine (bots, old app versions): one short line, not an error.
+  if (err.statusCode === 404) {
+    logger.warn(`404 ${req.method} ${req.originalUrl}`);
+  } else {
+    logger.error(`${req.method} ${req.originalUrl}: ${err.message}`, { stack: err.stack });
+  }
 
   // Mongoose bad ObjectId
   if (err.name === 'CastError') {

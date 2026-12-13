@@ -183,7 +183,6 @@ const transportationSchema = new Schema<ITransportation>({
 });
 
 // Indexes
-transportationSchema.index({ listingId: 1 });
 transportationSchema.index({ 'nearbyBuses.count': 1 });
 transportationSchema.index({ 'nearbyMetro.available': 1 });
 transportationSchema.index({ 'accessibility.wheelchairAccessible': 1 });

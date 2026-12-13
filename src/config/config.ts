@@ -6,7 +6,7 @@ dotenv.config({ path: path.join(__dirname, '../../.env') });
 
 interface Config {
   env: string;
-  trustProxy: boolean;
+  trustProxy: boolean | number;
   port: number;
   database: {
     url: string;
@@ -83,7 +83,9 @@ interface Config {
 const config: Config = {
   env: process.env.NODE_ENV || 'production',
   // The production API runs behind a reverse proxy which forwards client IPs.
-  trustProxy: process.env.TRUST_PROXY !== 'false',
+  // Number of proxies in front of the API (nginx = 1). "true" would let anyone fake
+  // their IP with X-Forwarded-For and bypass the rate limit.
+  trustProxy: process.env.TRUST_PROXY === 'false' ? false : Math.max(1, parseInt(process.env.TRUST_PROXY || '1', 10) || 1),
   port: parseInt(process.env.PORT || '3000', 10),
   
   database: {
