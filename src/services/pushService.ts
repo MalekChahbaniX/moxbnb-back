@@ -55,7 +55,7 @@ export const sendPush = async (
     tokens,
     notification: { title: payload.title, body: payload.body },
     data: payload.data || {},
-    android: { priority: 'high', notification: { channelId: 'moxbnb-default', sound: 'default' } },
+    android: { priority: 'high', notification: { sound: 'default' } },
     apns: { payload: { aps: { sound: 'default' } } },
   });
 

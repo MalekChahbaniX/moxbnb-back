@@ -204,6 +204,7 @@ export const sendMessage = async (req: Request, res: Response): Promise<void> =>
     const name = [sender.firstName, sender.lastName].filter(Boolean).join(' ') || 'MoxBNB';
     notifyUser(String(receiverId), 'newMessage', { name, preview: content.length > 140 ? `${content.slice(0, 137)}…` : content }, {
       senderId,
+      senderName: name,
       screen: 'Chat',
     });
 
