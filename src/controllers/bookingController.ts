@@ -7,22 +7,25 @@ import { calculatePromotionQuote, findRedeemablePromoCode, redeemPromoCode, rele
 export const getBookings = async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = (req as any).user.id;
-    const { page = 1, limit = 10, status } = req.query;
+    const { status } = req.query;
+    const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || '50'), 10) || 50));
 
     const query: any = { userId };
     if (status) {
-      query.status = status;
+      query.status = String(status).toUpperCase();
     }
 
-    const skip = (parseInt(page as string) - 1) * parseInt(limit as string);
+    const skip = (page - 1) * limit;
+    const owner = { select: 'firstName lastName avatar' };
 
     const bookings = await Booking.find(query)
       .sort({ createdAt: -1 })
       .skip(skip)
-      .limit(parseInt(limit as string))
-      .populate('listingId', 'title images price currency')
-      .populate('experienceId', 'title images price currency duration')
-      .populate('serviceId', 'title images price currency duration')
+      .limit(limit)
+      .populate({ path: 'listingId', select: 'title images price currency city country address hostId', populate: { path: 'hostId', ...owner } })
+      .populate({ path: 'experienceId', select: 'title images price currency duration city location providerId', populate: { path: 'providerId', ...owner } })
+      .populate({ path: 'serviceId', select: 'title images price currency duration city location providerId', populate: { path: 'providerId', ...owner } })
       .exec();
 
     const total = await Booking.countDocuments(query);
@@ -31,10 +34,10 @@ export const getBookings = async (req: Request, res: Response): Promise<void> =>
       success: true,
       data: bookings,
       pagination: {
-        page: parseInt(page as string),
-        limit: parseInt(limit as string),
+        page,
+        limit,
         total,
-        pages: Math.ceil(total / parseInt(limit as string))
+        pages: Math.ceil(total / limit)
       }
     } as ApiResponse);
   } catch (error: any) {
