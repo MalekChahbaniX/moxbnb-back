@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { notifyUser, bookingParams, bookingOwnerId } from '../services/notificationService';
-import { Booking } from '../models';
+import { Booking, Review } from '../models';
 import { ApiResponse } from '../types';
 import { calculatePromotionQuote, findRedeemablePromoCode, redeemPromoCode, releasePromoCodeForBooking, undoPromoCodeRedemption } from '../utils/promotionPricing';
 
@@ -30,9 +30,21 @@ export const getBookings = async (req: Request, res: Response): Promise<void> =>
 
     const total = await Booking.countDocuments(query);
 
+    // Tell the app which bookings already have the client's review.
+    const reviewed = new Set(
+      (await Review.find({ userId, bookingId: { $in: bookings.map((b) => b._id) } }).select('bookingId').lean())
+        .map((r: any) => String(r.bookingId))
+    );
+    // Seeded bookings carry an internal marker in specialRequests: never show it to guests.
+    const data = bookings.map((b) => {
+      const o: any = b.toObject();
+      if (typeof o.specialRequests === 'string' && o.specialRequests.startsWith('Moxbnb review seed')) o.specialRequests = undefined;
+      return { ...o, reviewed: reviewed.has(String(b._id)) };
+    });
+
     res.status(200).json({
       success: true,
-      data: bookings,
+      data,
       pagination: {
         page,
         limit,
