@@ -19,7 +19,8 @@
     "seed:promotions": "ts-node -r tsconfig-paths/register scripts/seed-promotions.ts",
     "seed:reviews": "ts-node -r tsconfig-paths/register scripts/seed-reviews.ts",
     "seed:admin": "ts-node -r tsconfig-paths/register scripts/seed-admin-accounts.ts",
-    "seed:admin:force": "ts-node -r tsconfig-paths/register scripts/seed-admin-accounts.ts --force-delete"
+    "seed:admin:force": "ts-node -r tsconfig-paths/register scripts/seed-admin-accounts.ts --force-delete",
+    "reset:showcase": "ts-node -r tsconfig-paths/register scripts/reset-showcase.ts"
   },
   "engines": {
     "node": "24.x",
