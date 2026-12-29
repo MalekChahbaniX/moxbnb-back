@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { canSeeOffer } from '../middleware/auth';
 import { Service } from '../models';
 import { ApiResponse } from '../types';
+import { withReviewStats } from '../utils/reviewStats';
 
 export const getServices = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -31,7 +32,7 @@ export const getServices = async (req: Request, res: Response): Promise<void> =>
 
     res.status(200).json({
       success: true,
-      data: services,
+      data: await withReviewStats(services, 'serviceId'),
       pagination: {
         page: pageNum,
         limit: limitNum,
@@ -66,7 +67,7 @@ export const getServiceById = async (req: Request, res: Response): Promise<void>
 
     res.status(200).json({
       success: true,
-      data: service
+      data: (await withReviewStats([service], 'serviceId'))[0]
     } as ApiResponse);
   } catch (error: any) {
     res.status(500).json({
