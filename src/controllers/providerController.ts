@@ -29,6 +29,9 @@ function nightsOverlappingMonth(checkIn: Date, checkOut: Date | undefined, month
   return Math.max(0, Math.ceil((end.getTime() - start.getTime()) / 86400000));
 }
 
+/** Bookings that bring money: cancelled and refunded ones do not. */
+const earns = (b: { status?: string }) => b.status !== 'CANCELLED' && b.status !== 'REFUNDED';
+
 export const getProviderDashboard = async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = (req as any).user.id;
@@ -57,7 +60,7 @@ export const getProviderDashboard = async (req: Request, res: Response): Promise
     const daysInMonth = monthEnd.getDate();
 
     const monthlyBookings = bookings.filter((b) => new Date(b.createdAt) >= monthStart);
-    const monthlyRevenue = monthlyBookings.reduce((sum, b) => sum + (b.totalPrice || 0), 0);
+    const monthlyRevenue = monthlyBookings.filter(earns).reduce((sum, b) => sum + (b.totalPrice || 0), 0);
     const upcomingBookings = bookings.filter((b) =>
       (b.status === 'PENDING' || b.status === 'CONFIRMED') && new Date(b.checkIn) >= now
     ).length;
@@ -78,7 +81,7 @@ export const getProviderDashboard = async (req: Request, res: Response): Promise
     const totalExperiences = experiences.length;
     const totalServices = services.length;
     const totalBookings = bookings.length;
-    const totalRevenue = bookings.reduce((sum, booking) => sum + (booking.totalPrice || 0), 0);
+    const totalRevenue = bookings.filter(earns).reduce((sum, booking) => sum + (booking.totalPrice || 0), 0);
     const averageRating =
       reviews.length > 0 ? reviews.reduce((sum, review) => sum + review.rating, 0) / reviews.length : 0;
 
@@ -96,7 +99,11 @@ export const getProviderDashboard = async (req: Request, res: Response): Promise
       listingIds.length
         ? Booking.aggregate([
             { $match: { listingId: { $in: listingIds } } },
-            { $group: { _id: '$listingId', bookings: { $sum: 1 }, revenue: { $sum: '$totalPrice' } } }
+            { $group: {
+              _id: '$listingId',
+              bookings: { $sum: 1 },
+              revenue: { $sum: { $cond: [{ $in: ['$status', ['CANCELLED', 'REFUNDED']] }, 0, '$totalPrice'] } }
+            } }
           ])
         : [],
       listingIds.length
@@ -199,8 +206,9 @@ export const getProviderEarnings = async (req: Request, res: Response): Promise<
       matchStage.createdAt = { $gte: yearStart };
     }
 
-    const bookings = await Booking.find(matchStage)
+    const allBookings = await Booking.find(matchStage)
       .sort({ createdAt: -1 });
+    const bookings = allBookings.filter(earns);
 
     // Calculate earnings
     const totalEarnings = bookings.reduce((sum, booking) => sum + (booking.totalPrice || 0), 0);
