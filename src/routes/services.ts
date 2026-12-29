@@ -1,3 +1,4 @@
+import { setOfferStatus } from '../controllers/offerStatusController';
 import { Router } from 'express';
 import { serviceController } from '../controllers/serviceController';
 import { authMiddleware, roleMiddleware } from '../middleware/auth';
@@ -16,6 +17,7 @@ router.post('/', authMiddleware, roleMiddleware(['PROVIDER', 'ADMIN']), validate
 // Public routes with ID - MUST come after /my
 router.get('/:id', serviceController.getServiceById);
 router.put('/:id', authMiddleware, roleMiddleware(['PROVIDER', 'ADMIN']), validateRequest(createServiceSchema), serviceController.updateService);
+router.patch('/:id', authMiddleware, roleMiddleware(['PROVIDER', 'ADMIN']), setOfferStatus('service'));
 router.delete('/:id', authMiddleware, roleMiddleware(['PROVIDER', 'ADMIN']), serviceController.deleteService);
 
 export default router;
