@@ -18,6 +18,7 @@ import userRoutes from './routes/users';
 import listingRoutes from './routes/listings';
 import experienceRoutes from './routes/experiences';
 import serviceRoutes from './routes/services';
+import searchRoutes from './routes/search';
 import bookingRoutes from './routes/bookings';
 import reviewRoutes from './routes/reviews';
 import messageRoutes from './routes/messages';
@@ -110,6 +111,7 @@ const startServer = async () => {
     app.use('/api/listings', listingRoutes);
     app.use('/api/experiences', experienceRoutes);
     app.use('/api/services', serviceRoutes);
+    app.use('/api/search', searchRoutes);
     app.use('/api/bookings', bookingRoutes);
     app.use('/api/reviews', reviewRoutes);
     app.use('/api/messages', messageRoutes);
